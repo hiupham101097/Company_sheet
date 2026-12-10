@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Laptop,
   TrendingUp,
@@ -24,10 +24,37 @@ import {
 import { Badge } from '../Common/Badge';
 import { exportToExcel } from '../../utils/exportExcel';
 import { formatDateVN } from '../../utils/formatters';
+import {
+  getAvailableFinanceYears,
+  buildMonthlyFinanceData,
+  countFinanceTransactionsForYear
+} from '../../utils/financeHelper';
 
-export function Dashboard({ summaryData, monthlyData, onNavigate }) {
+export function Dashboard({ summaryData, monthlyData, financeList = [], onNavigate }) {
+  const currentYear = new Date().getFullYear();
+  const [selectedYear, setSelectedYear] = useState(currentYear);
   const stats = summaryData?.stats || {};
   const reminders = summaryData?.urgentReminders || [];
+
+  const availableYears = useMemo(
+    () => getAvailableFinanceYears(financeList, monthlyData?.year),
+    [financeList, monthlyData?.year]
+  );
+
+  const chartData = useMemo(() => {
+    if (financeList.length > 0) {
+      return buildMonthlyFinanceData(financeList, selectedYear);
+    }
+    if (monthlyData?.year === selectedYear && Array.isArray(monthlyData?.monthlyData)) {
+      return monthlyData.monthlyData;
+    }
+    return buildMonthlyFinanceData([], selectedYear);
+  }, [financeList, monthlyData, selectedYear]);
+
+  const yearTxCount = useMemo(
+    () => countFinanceTransactionsForYear(financeList, selectedYear),
+    [financeList, selectedYear]
+  );
 
   const formatVND = (num) => {
     return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(num || 0);
@@ -255,11 +282,13 @@ export function Dashboard({ summaryData, monthlyData, onNavigate }) {
             <div>
               <h3 className="text-sm font-bold text-slate-800 tracking-tight flex items-center gap-2">
                 <Activity size={16} className="text-pastel-600" />
-                <span>Biểu Đồ Doanh Thu & Chi Phí Doanh Nghiệp ({monthlyData?.year || new Date().getFullYear()})</span>
+                <span>Biểu Đồ Doanh Thu & Chi Phí Doanh Nghiệp ({selectedYear})</span>
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5">Thống kê lũy kế theo từng tháng</p>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Thống kê lũy kế theo từng tháng • {yearTxCount} giao dịch năm {selectedYear}
+              </p>
             </div>
-            <div className="flex items-center gap-4 text-xs font-semibold">
+            <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
               <div className="flex items-center gap-1.5">
                 <span className="w-3 h-3 rounded-full bg-pastel-500"></span>
                 <span className="text-slate-600">Doanh thu</span>
@@ -268,12 +297,24 @@ export function Dashboard({ summaryData, monthlyData, onNavigate }) {
                 <span className="w-3 h-3 rounded-full bg-rose-400"></span>
                 <span className="text-slate-600">Chi phí</span>
               </div>
+              <select
+                aria-label="Chọn năm biểu đồ doanh thu và chi phí"
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(Number(e.target.value))}
+                className="px-2.5 py-1 text-xs font-bold bg-pastel-50/70 border border-pastel-200 text-slate-700 rounded-xl outline-none focus:ring-2 focus:ring-pastel-400 cursor-pointer shadow-xs"
+              >
+                {availableYears.map((yr) => (
+                  <option key={yr} value={yr}>
+                    Năm {yr}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={monthlyData?.monthlyData || []}>
+              <AreaChart data={chartData}>
                 <defs>
                   <linearGradient id="colorRev" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#4E9F8E" stopOpacity={0.4} />

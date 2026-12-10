@@ -24,6 +24,11 @@ import { exportToExcel } from '../../utils/exportExcel';
 import { api } from '../../services/api';
 import { formatDateVN, formatMoneyVN } from '../../utils/formatters';
 import { hasPermission } from '../../utils/permissionHelper';
+import {
+  getAvailableFinanceYears,
+  buildMonthlyFinanceData,
+  countFinanceTransactionsForYear
+} from '../../utils/financeHelper';
 
 export function FinanceManager({
   financeList = [],
@@ -52,18 +57,10 @@ export function FinanceManager({
   const canExport = hasPermission(currentUser, companySettings, 'finance_export') || userRole === 'ADMIN' || userRole === 'MANAGER';
 
   // Tập hợp các năm có dữ liệu thu chi thực tế
-  const availableYears = useMemo(() => {
-    const yearSet = new Set();
-    const currentYear = new Date().getFullYear();
-    yearSet.add(currentYear);
-    financeList.forEach((item) => {
-      if (item.date) {
-        const y = parseInt(item.date.slice(0, 4), 10);
-        if (y && !isNaN(y)) yearSet.add(y);
-      }
-    });
-    return Array.from(yearSet).sort((a, b) => b - a);
-  }, [financeList]);
+  const availableYears = useMemo(
+    () => getAvailableFinanceYears(financeList),
+    [financeList]
+  );
 
   // Năm đang được chọn để vẽ biểu đồ 12 tháng (mặc định lấy năm mới nhất có dữ liệu)
   const [selectedYear, setSelectedYear] = useState(() => {
@@ -84,32 +81,10 @@ export function FinanceManager({
   }, [availableYears, selectedYear]);
 
   // Dữ liệu biểu đồ 12 tháng (T1 -> T12) được tính toán CHUẨN XÁC 100% từ financeList thực tế
-  const chartData = useMemo(() => {
-    const months = Array.from({ length: 12 }, (_, i) => ({
-      month: `T${i + 1}`,
-      revenue: 0,
-      expense: 0,
-      profit: 0
-    }));
-
-    financeList.forEach((item) => {
-      if (!item.date) return;
-      const parts = item.date.split('-');
-      const y = parseInt(parts[0], 10);
-      const m = parseInt(parts[1], 10);
-      if (y === selectedYear && m >= 1 && m <= 12) {
-        const amt = Number(item.amount) || 0;
-        if (item.type === 'REVENUE') {
-          months[m - 1].revenue += amt;
-        } else if (item.type === 'EXPENSE') {
-          months[m - 1].expense += amt;
-        }
-        months[m - 1].profit = months[m - 1].revenue - months[m - 1].expense;
-      }
-    });
-
-    return months;
-  }, [financeList, selectedYear]);
+  const chartData = useMemo(
+    () => buildMonthlyFinanceData(financeList, selectedYear),
+    [financeList, selectedYear]
+  );
 
   useEffect(() => {
     api.getCategories('FINANCE_CATEGORY')
@@ -311,7 +286,7 @@ export function FinanceManager({
               So Sánh Doanh Thu & Chi Phí Theo Các Tháng Trong Năm {selectedYear} (VNĐ)
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Dữ liệu đối soát thực tế từ sổ thu chi ({financeList.filter((f) => f.date?.startsWith(String(selectedYear))).length} giao dịch năm {selectedYear})
+              Dữ liệu đối soát thực tế từ sổ thu chi ({countFinanceTransactionsForYear(financeList, selectedYear)} giao dịch năm {selectedYear})
             </p>
           </div>
           {availableYears.length > 1 && (

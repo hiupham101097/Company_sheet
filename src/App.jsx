@@ -261,6 +261,7 @@ export default function App() {
                 <Dashboard
                   summaryData={summaryData}
                   monthlyData={monthlyData}
+                  financeList={financeList}
                   onNavigate={setCurrentTab}
                   licenseInfo={licenseInfo}
                   onOpenUpgrade={handleOpenUpgrade}
