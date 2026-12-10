@@ -26,13 +26,13 @@ import { exportToExcel } from '../../utils/exportExcel';
 import { formatDateVN } from '../../utils/formatters';
 import {
   getAvailableFinanceYears,
+  getCurrentFinanceYear,
   buildMonthlyFinanceData,
   countFinanceTransactionsForYear
 } from '../../utils/financeHelper';
 
 export function Dashboard({ summaryData, monthlyData, financeList = [], onNavigate }) {
-  const currentYear = new Date().getFullYear();
-  const [selectedYear, setSelectedYear] = useState(currentYear);
+  const [selectedYear, setSelectedYear] = useState(getCurrentFinanceYear);
   const stats = summaryData?.stats || {};
   const reminders = summaryData?.urgentReminders || [];
 
@@ -285,7 +285,7 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
                 <span>Biểu Đồ Doanh Thu & Chi Phí Doanh Nghiệp ({selectedYear})</span>
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Thống kê lũy kế theo từng tháng • {yearTxCount} giao dịch năm {selectedYear}
+                Thống kê theo từng tháng • {yearTxCount} giao dịch năm {selectedYear}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">

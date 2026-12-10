@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { resolveFinanceYear } from '../src/utils/financeHelper.js';
 
 const app = new Hono();
 
@@ -1793,7 +1794,6 @@ app.get('/api/finance', async (c) => {
 app.get('/api/finance/monthly-summary', async (c) => {
   try {
     const { companyId, isSuperAdmin } = await getTenantContext(c);
-    const urlYear = c.req.query('year');
 
     let sql = 'SELECT * FROM finance WHERE company_id = ?';
     let params = [companyId];
@@ -1805,14 +1805,7 @@ app.get('/api/finance/monthly-summary', async (c) => {
     const res = await c.env.DB.prepare(sql).bind(...params).all();
     const list = res.results || [];
 
-    // Xác định năm mục tiêu (từ query param hoặc năm lớn nhất trong dữ liệu, hoặc năm nay)
-    let targetYear = urlYear ? parseInt(urlYear, 10) : null;
-    if (!targetYear || isNaN(targetYear)) {
-      const years = list
-        .map((item) => (item.date ? parseInt(item.date.slice(0, 4), 10) : null))
-        .filter((y) => y && !isNaN(y));
-      targetYear = years.length > 0 ? Math.max(...years) : new Date().getFullYear();
-    }
+    const targetYear = resolveFinanceYear(c.req.query('year'));
 
     const summaryMap = {};
     for (let i = 1; i <= 12; i++) {

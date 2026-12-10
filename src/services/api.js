@@ -1,3 +1,5 @@
+import { getCurrentFinanceYear } from '../utils/financeHelper.js';
+
 const API_BASE = '/api';
 
 async function request(endpoint, options = {}) {
@@ -71,7 +73,7 @@ export const api = {
 
   // Tài chính & Doanh thu
   getFinance: () => request('/finance'),
-  getMonthlySummary: () => request('/finance/monthly-summary'),
+  getMonthlySummary: (year = getCurrentFinanceYear()) => request(`/finance/monthly-summary?year=${year}`),
   createFinance: (data) => request('/finance', { method: 'POST', body: JSON.stringify(data) }),
   deleteFinance: (id) => request(`/finance/${id}`, { method: 'DELETE' }),
 

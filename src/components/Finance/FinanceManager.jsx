@@ -26,6 +26,7 @@ import { formatDateVN, formatMoneyVN } from '../../utils/formatters';
 import { hasPermission } from '../../utils/permissionHelper';
 import {
   getAvailableFinanceYears,
+  getCurrentFinanceYear,
   buildMonthlyFinanceData,
   countFinanceTransactionsForYear
 } from '../../utils/financeHelper';
@@ -63,16 +64,7 @@ export function FinanceManager({
   );
 
   // Năm đang được chọn để vẽ biểu đồ 12 tháng (mặc định lấy năm mới nhất có dữ liệu)
-  const [selectedYear, setSelectedYear] = useState(() => {
-    if (financeList.length > 0) {
-      const dates = financeList.map((f) => f.date).filter(Boolean).sort().reverse();
-      if (dates.length > 0) {
-        const y = parseInt(dates[0].slice(0, 4), 10);
-        if (y && !isNaN(y)) return y;
-      }
-    }
-    return new Date().getFullYear();
-  });
+  const [selectedYear, setSelectedYear] = useState(getCurrentFinanceYear);
 
   useEffect(() => {
     if (availableYears.length > 0 && !availableYears.includes(selectedYear)) {

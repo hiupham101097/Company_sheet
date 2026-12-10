@@ -1,10 +1,25 @@
+const financeYearFormatter = new Intl.DateTimeFormat('en', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  year: 'numeric'
+});
+
+export function getCurrentFinanceYear(now = new Date()) {
+  return Number(financeYearFormatter.format(now));
+}
+
+export function resolveFinanceYear(requestedYear) {
+  return typeof requestedYear === 'string' && /^[1-9][0-9]{3}$/.test(requestedYear)
+    ? Number(requestedYear)
+    : getCurrentFinanceYear();
+}
+
 /**
  * Collect available fiscal years from finance records, always including the current year
  * and any optional extra year, sorted descending.
  */
 export function getAvailableFinanceYears(financeList = [], extraYear = null) {
   const yearSet = new Set();
-  yearSet.add(new Date().getFullYear());
+  yearSet.add(getCurrentFinanceYear());
 
   if (extraYear && !Number.isNaN(Number(extraYear))) {
     yearSet.add(Number(extraYear));
@@ -25,7 +40,7 @@ export function getAvailableFinanceYears(financeList = [], extraYear = null) {
  * Aggregate 12-month (T1..T12) revenue, expense, and profit series for a given year.
  */
 export function buildMonthlyFinanceData(financeList = [], year) {
-  const targetYear = Number(year) || new Date().getFullYear();
+  const targetYear = Number(year) || getCurrentFinanceYear();
   const months = Array.from({ length: 12 }, (_, i) => ({
     month: `T${i + 1}`,
     revenue: 0,

@@ -1,5 +1,6 @@
 import express from 'express';
 import { db } from '../config/db.js';
+import { resolveFinanceYear } from '../../src/utils/financeHelper.js';
 
 const router = express.Router();
 
@@ -13,19 +14,11 @@ router.get('/', async (req, res) => {
   }
 });
 
-// Thống kê doanh thu, chi phí theo tháng (12 tháng gần nhất)
+// Thống kê doanh thu, chi phí theo tháng (12 tháng của năm được chọn)
 router.get('/monthly-summary', async (req, res) => {
   try {
     const list = await db.getCollection('finance');
-    const urlYear = req.query.year;
-
-    let targetYear = urlYear ? parseInt(urlYear, 10) : null;
-    if (!targetYear || isNaN(targetYear)) {
-      const years = list
-        .map((item) => (item.date ? parseInt(item.date.slice(0, 4), 10) : null))
-        .filter((y) => y && !isNaN(y));
-      targetYear = years.length > 0 ? Math.max(...years) : new Date().getFullYear();
-    }
+    const targetYear = resolveFinanceYear(req.query.year);
 
     // Nhóm theo Năm-Tháng (YYYY-MM)
     const summaryMap = {};
