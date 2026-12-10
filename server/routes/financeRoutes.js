@@ -63,6 +63,7 @@ router.get('/monthly-summary', async (req, res) => {
     res.json({
       success: true,
       data: {
+        year: targetYear,
         monthlyData,
         totalRevenue,
         totalExpense,

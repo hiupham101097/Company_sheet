@@ -255,7 +255,7 @@ export function Dashboard({ summaryData, monthlyData, onNavigate }) {
             <div>
               <h3 className="text-sm font-bold text-slate-800 tracking-tight flex items-center gap-2">
                 <Activity size={16} className="text-pastel-600" />
-                <span>Biểu Đồ Doanh Thu & Chi Phí Doanh Nghiệp (2024)</span>
+                <span>Biểu Đồ Doanh Thu & Chi Phí Doanh Nghiệp ({monthlyData?.year || new Date().getFullYear()})</span>
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">Thống kê lũy kế theo từng tháng</p>
             </div>
