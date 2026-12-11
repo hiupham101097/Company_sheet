@@ -25,8 +25,10 @@ import { Badge } from '../Common/Badge';
 import { exportToExcel } from '../../utils/exportExcel';
 import { formatDateVN } from '../../utils/formatters';
 import {
+  FINANCE_TIMEZONE,
   getAvailableFinanceYears,
   getCurrentFinanceYear,
+  getCurrentFinanceMonth,
   buildMonthlyFinanceData,
   countFinanceTransactionsForYear
 } from '../../utils/financeHelper';
@@ -76,15 +78,19 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
   };
 
   const todayStr = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: FINANCE_TIMEZONE,
     weekday: 'long',
     day: '2-digit',
     month: '2-digit',
     year: 'numeric'
   }).format(new Date());
 
-  // Tính toán tỷ lệ tăng trưởng so với tháng trước từ số liệu thực tế
+  // Tính toán tỷ lệ tăng trưởng so với tháng trước từ số liệu thực tế của năm hiện tại (theo giờ VN)
   const getRevenueGrowth = () => {
-    const list = monthlyData?.monthlyData || [];
+    const activeYear = getCurrentFinanceYear();
+    const list = financeList.length > 0
+      ? buildMonthlyFinanceData(financeList, activeYear)
+      : (monthlyData?.year === activeYear ? monthlyData?.monthlyData || [] : []);
     const totalRev = Number(stats.totalRevenue) || 0;
 
     // Nếu tài khoản mới hoàn toàn hoặc chưa có doanh thu
@@ -94,11 +100,16 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
 
     if (!list || list.length === 0) return null;
 
-    const currentMonthNum = new Date().getMonth() + 1; // 1 - 12
+    const currentMonthNum = getCurrentFinanceMonth(); // 1 - 12
     const currentIdx = list.findIndex((item) => item.month === `T${currentMonthNum}`);
 
     const curr = currentIdx >= 0 ? Number(list[currentIdx]?.revenue) || 0 : 0;
-    const prev = currentIdx > 0 ? Number(list[currentIdx - 1]?.revenue) || 0 : 0;
+    let prev = currentIdx > 0 ? Number(list[currentIdx - 1]?.revenue) || 0 : 0;
+
+    if (currentMonthNum === 1 && financeList.length > 0) {
+      const prevYearList = buildMonthlyFinanceData(financeList, activeYear - 1);
+      prev = Number(prevYearList[11]?.revenue) || 0;
+    }
 
     if (prev === 0 && curr > 0) {
       return { type: 'new', label: 'Khởi tạo tháng này' };
@@ -278,30 +289,33 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left 2 Cols: Revenue Trend Chart */}
         <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-pastel-200/80 shadow-soft flex flex-col justify-between">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
-            <div>
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-6">
+            <div className="min-w-0">
               <h3 className="text-sm font-bold text-slate-800 tracking-tight flex items-center gap-2">
-                <Activity size={16} className="text-pastel-600" />
+                <Activity size={16} className="text-pastel-600 shrink-0" />
                 <span>Biểu Đồ Doanh Thu & Chi Phí Doanh Nghiệp ({selectedYear})</span>
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
                 Thống kê theo từng tháng • {yearTxCount} giao dịch năm {selectedYear}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-pastel-500"></span>
-                <span className="text-slate-600">Doanh thu</span>
+            <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 text-xs font-semibold shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-pastel-500"></span>
+                  <span className="text-slate-600">Doanh thu</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-400"></span>
+                  <span className="text-slate-600">Chi phí</span>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-rose-400"></span>
-                <span className="text-slate-600">Chi phí</span>
-              </div>
+              <span className="hidden sm:inline-block h-4 w-px bg-slate-200" aria-hidden="true" />
               <select
                 aria-label="Chọn năm biểu đồ doanh thu và chi phí"
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(Number(e.target.value))}
-                className="px-2.5 py-1 text-xs font-bold bg-pastel-50/70 border border-pastel-200 text-slate-700 rounded-xl outline-none focus:ring-2 focus:ring-pastel-400 cursor-pointer shadow-xs"
+                className="px-3 py-1.5 text-xs font-bold bg-pastel-50/80 border border-pastel-200 text-slate-700 rounded-xl outline-none focus:ring-2 focus:ring-pastel-400 cursor-pointer shadow-xs"
               >
                 {availableYears.map((yr) => (
                   <option key={yr} value={yr}>

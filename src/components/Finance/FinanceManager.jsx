@@ -272,8 +272,8 @@ export function FinanceManager({
 
       {/* Monthly Bar Comparison Chart */}
       <div className="bg-white p-6 rounded-3xl border border-pastel-200/80 shadow-soft">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <div>
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
+          <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-800 tracking-tight">
               So Sánh Doanh Thu & Chi Phí Theo Các Tháng Trong Năm {selectedYear} (VNĐ)
             </h3>
@@ -281,13 +281,25 @@ export function FinanceManager({
               Dữ liệu đối soát thực tế từ sổ thu chi ({countFinanceTransactionsForYear(financeList, selectedYear)} giao dịch năm {selectedYear})
             </p>
           </div>
-          {availableYears.length > 1 && (
-            <div className="flex items-center gap-2 self-start sm:self-auto">
+          <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 text-xs font-semibold shrink-0">
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-pastel-500"></span>
+                <span className="text-slate-600">Doanh thu</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-400"></span>
+                <span className="text-slate-600">Chi phí</span>
+              </div>
+            </div>
+            <span className="hidden sm:inline-block h-4 w-px bg-slate-200" aria-hidden="true" />
+            <div className="flex items-center gap-2">
               <span className="text-xs text-slate-500 font-medium whitespace-nowrap">Năm tài chính:</span>
               <select
+                aria-label="Chọn năm tài chính"
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(Number(e.target.value))}
-                className="px-2.5 py-1 text-xs font-bold bg-pastel-50/70 border border-pastel-200 text-slate-700 rounded-xl outline-none focus:ring-2 focus:ring-pastel-400 cursor-pointer shadow-xs"
+                className="px-3 py-1.5 text-xs font-bold bg-pastel-50/80 border border-pastel-200 text-slate-700 rounded-xl outline-none focus:ring-2 focus:ring-pastel-400 cursor-pointer shadow-xs"
               >
                 {availableYears.map((yr) => (
                   <option key={yr} value={yr}>
@@ -296,7 +308,7 @@ export function FinanceManager({
                 ))}
               </select>
             </div>
-          )}
+          </div>
         </div>
 
         <div className="h-64 w-full">

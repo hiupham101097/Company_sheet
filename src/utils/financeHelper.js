@@ -1,10 +1,21 @@
+export const FINANCE_TIMEZONE = 'Asia/Ho_Chi_Minh';
+
 const financeYearFormatter = new Intl.DateTimeFormat('en', {
-  timeZone: 'Asia/Ho_Chi_Minh',
+  timeZone: FINANCE_TIMEZONE,
   year: 'numeric'
+});
+
+const financeMonthFormatter = new Intl.DateTimeFormat('en', {
+  timeZone: FINANCE_TIMEZONE,
+  month: 'numeric'
 });
 
 export function getCurrentFinanceYear(now = new Date()) {
   return Number(financeYearFormatter.format(now));
+}
+
+export function getCurrentFinanceMonth(now = new Date()) {
+  return Number(financeMonthFormatter.format(now));
 }
 
 export function resolveFinanceYear(requestedYear) {
@@ -14,26 +25,40 @@ export function resolveFinanceYear(requestedYear) {
 }
 
 /**
- * Collect available fiscal years from finance records, always including the current year
- * and any optional extra year, sorted descending.
+ * Collect a continuous descending range of fiscal years covering past records,
+ * the current year, and at least one upcoming year (automatically advancing each year).
  */
 export function getAvailableFinanceYears(financeList = [], extraYear = null) {
-  const yearSet = new Set();
-  yearSet.add(getCurrentFinanceYear());
+  const currentYear = getCurrentFinanceYear();
+  const observedYears = [currentYear];
 
-  if (extraYear && !Number.isNaN(Number(extraYear))) {
-    yearSet.add(Number(extraYear));
+  const addIfValidYear = (val) => {
+    const y = Number(val);
+    if (Number.isInteger(y) && y >= 2000 && y <= currentYear + 10) {
+      observedYears.push(y);
+    }
+  };
+
+  if (extraYear !== null && extraYear !== undefined) {
+    addIfValidYear(extraYear);
   }
 
   (financeList || []).forEach((item) => {
     if (!item?.date) return;
-    const y = parseInt(String(item.date).slice(0, 4), 10);
-    if (y && !Number.isNaN(y)) {
-      yearSet.add(y);
+    const match = /^(\d{4})/.exec(String(item.date).trim());
+    if (match) {
+      addIfValidYear(parseInt(match[1], 10));
     }
   });
 
-  return Array.from(yearSet).sort((a, b) => b - a);
+  const minYear = Math.min(currentYear - 2, ...observedYears);
+  const maxYear = Math.max(currentYear + 1, ...observedYears);
+
+  const years = [];
+  for (let y = maxYear; y >= minYear; y--) {
+    years.push(y);
+  }
+  return years;
 }
 
 /**
