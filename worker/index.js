@@ -1,6 +1,12 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { resolveFinanceYear } from '../src/utils/financeHelper.js';
+import {
+  resolveFinanceYear,
+  getCurrentFinanceYear,
+  getTodayFinanceDate,
+  getCurrentFinanceYearMonth,
+  summarizeFinanceForYear
+} from '../src/utils/financeHelper.js';
 
 const app = new Hono();
 
@@ -1479,11 +1485,12 @@ app.get('/api/auth/profile', async (c) => {
 // ========================
 app.get('/api/reports/dashboard-summary', async (c) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getTodayFinanceDate();
+    const targetYear = resolveFinanceYear(c.req.query('year'));
     const { companyId, isSuperAdmin } = await getTenantContext(c);
 
     let assetsQuery = 'SELECT status, price FROM assets WHERE company_id = ?';
-    let finQuery = 'SELECT type, amount FROM finance WHERE company_id = ?';
+    let finQuery = 'SELECT type, amount, date FROM finance WHERE company_id = ?';
     let tasksQuery = 'SELECT id, title, due_date, status, priority FROM tasks WHERE company_id = ?';
     let contractsQuery = 'SELECT id, title, end_date, status FROM contracts WHERE company_id = ?';
     let usersCountQuery = 'SELECT count(*) as count FROM users WHERE company_id = ?';
@@ -1491,7 +1498,7 @@ app.get('/api/reports/dashboard-summary', async (c) => {
 
     if (isSuperAdmin && companyId === 'ALL') {
       assetsQuery = 'SELECT status, price FROM assets';
-      finQuery = 'SELECT type, amount FROM finance';
+      finQuery = 'SELECT type, amount, date FROM finance';
       tasksQuery = 'SELECT id, title, due_date, status, priority FROM tasks';
       contractsQuery = 'SELECT id, title, end_date, status FROM contracts';
       usersCountQuery = 'SELECT count(*) as count FROM users';
@@ -1506,16 +1513,19 @@ app.get('/api/reports/dashboard-summary', async (c) => {
     const maintenanceAssets = assets.filter((a) => a.status === 'MAINTENANCE').length;
     const totalAssetValue = assets.reduce((sum, a) => sum + (Number(a.price) || 0), 0);
 
-    // Finance count
+    // Finance count (scoped to targetYear, while also providing all-time totals)
     const finRes = await c.env.DB.prepare(finQuery).bind(...params).all();
     const finance = finRes.results || [];
-    const totalRevenue = finance
+    const yearSummary = summarizeFinanceForYear(finance, targetYear);
+    const allTimeRevenue = finance
       .filter((f) => f.type === 'REVENUE')
       .reduce((sum, f) => sum + (Number(f.amount) || 0), 0);
-    const totalExpense = finance
+    const allTimeExpense = finance
       .filter((f) => f.type === 'EXPENSE')
       .reduce((sum, f) => sum + (Number(f.amount) || 0), 0);
-    const netProfit = totalRevenue - totalExpense;
+    const totalRevenue = yearSummary.totalRevenue;
+    const totalExpense = yearSummary.totalExpense;
+    const netProfit = yearSummary.netProfit;
 
     // Tasks & Reminders
     const tasksRes = await c.env.DB.prepare(tasksQuery).bind(...params).all();
@@ -1613,6 +1623,10 @@ app.get('/api/reports/dashboard-summary', async (c) => {
           totalRevenue,
           totalExpense,
           netProfit,
+          financeYear: targetYear,
+          allTimeRevenue,
+          allTimeExpense,
+          allTimeNetProfit: allTimeRevenue - allTimeExpense,
           activeContractsCount: activeContracts.length,
           totalUsersCount: usersCount
         },
@@ -1683,7 +1697,7 @@ app.post('/api/assets', async (c) => {
 
     const body = await c.req.json();
     const id = `ast_${Date.now()}`;
-    const code = body.code || `TS-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+    const code = body.code || `TS-${getCurrentFinanceYear()}-${Math.floor(100 + Math.random() * 900)}`;
 
     await c.env.DB.prepare(`
       INSERT INTO assets (id, code, name, category, serial_number, purchase_date, price, status, location, assigned_to_user_id, notes, company_id)
@@ -1694,7 +1708,7 @@ app.post('/api/assets', async (c) => {
       body.name,
       body.category,
       body.serial_number || '',
-      body.purchase_date || new Date().toISOString().split('T')[0],
+      body.purchase_date || getTodayFinanceDate(),
       Number(body.price) || 0,
       body.status || 'AVAILABLE',
       body.location || 'Kho công ty',
@@ -1876,7 +1890,7 @@ app.post('/api/finance', async (c) => {
       body.type,
       body.category,
       Number(body.amount),
-      body.date || new Date().toISOString().split('T')[0],
+      body.date || getTodayFinanceDate(),
       body.description || '',
       invoice,
       companyId
@@ -1910,7 +1924,7 @@ app.delete('/api/finance/:id', async (c) => {
 // ========================
 app.get('/api/tasks', async (c) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getTodayFinanceDate();
     const { companyId, isSuperAdmin } = await getTenantContext(c);
 
     let query = `
@@ -2191,7 +2205,7 @@ app.post('/api/contracts/:id/appendices', async (c) => {
       id: `pl_${Date.now()}`,
       code: body.code || `PL-${String(appendicesList.length + 1).padStart(2, '0')}/${contract.code}`,
       title: body.title || `Phụ lục số ${appendicesList.length + 1}`,
-      date: body.date || new Date().toISOString().split('T')[0],
+      date: body.date || getTodayFinanceDate(),
       adjustment_value: Number(body.adjustment_value) || 0,
       content: body.content || '',
       created_at: new Date().toISOString()
@@ -2267,7 +2281,7 @@ app.post('/api/contracts/handover/create', async (c) => {
 
     const body = await c.req.json();
     const id = `bb_${Date.now()}`;
-    const code = body.code || `BBBG-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+    const code = body.code || `BBBG-${getCurrentFinanceYear()}-${Math.floor(100 + Math.random() * 900)}`;
 
     await c.env.DB.prepare(`
       INSERT INTO handover_protocols (id, code, asset_id, user_id, type, handover_date, condition, status, notes, company_id)
@@ -2278,7 +2292,7 @@ app.post('/api/contracts/handover/create', async (c) => {
       body.asset_id,
       body.user_id,
       body.type || 'HANDOVER',
-      body.handover_date || new Date().toISOString().split('T')[0],
+      body.handover_date || getTodayFinanceDate(),
       body.condition || 'Hoạt động tốt',
       'COMPLETED',
       body.notes || '',
@@ -4185,7 +4199,7 @@ app.post('/api/mail/send-timesheet', async (c) => {
     const timesheetHtml = getTimesheetEmailHtml({
       companyName,
       userName: user_name || 'Nhân viên',
-      month: month || new Date().toISOString().slice(0, 7),
+      month: month || getCurrentFinanceYearMonth(),
       totalDaysWorked,
       totalHours,
       standardWorkDays,

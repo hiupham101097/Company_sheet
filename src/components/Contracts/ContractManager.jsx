@@ -32,6 +32,7 @@ import { exportToExcel } from '../../utils/exportExcel';
 import { formatDateVN, formatDateRangeVN, formatMoneyVN } from '../../utils/formatters';
 import { api } from '../../services/api';
 import { hasPermission } from '../../utils/permissionHelper';
+import { getCurrentFinanceYear } from '../../utils/financeHelper';
 
 const DEFAULT_TERMS = `ĐIỀU 1: ĐỐI TƯỢNG VÀ NỘI DUNG THỰC HIỆN
 1.1. Bên B cam kết cung cấp sản phẩm/dịch vụ theo đúng yêu cầu kỹ thuật, tiêu chuẩn chất lượng và phạm vi thỏa thuận.
@@ -1656,7 +1657,7 @@ export function ContractManager({
                   <div className="mt-2 p-3.5 bg-pastel-50/60 rounded-xl border border-pastel-200">
                     <ul className="space-y-1.5 pl-1">
                       <li>• Tên trang thiết bị: <strong className="text-slate-900">{previewHandover.asset_name}</strong></li>
-                      <li>• Mã quản lý nội bộ: <strong className="font-mono text-pastel-800">{previewHandover.asset_code || 'TS-QC-2024'}</strong></li>
+                      <li>• Mã quản lý nội bộ: <strong className="font-mono text-pastel-800">{previewHandover.asset_code || `TS-QC-${getCurrentFinanceYear()}`}</strong></li>
                       <li>• Tình trạng kỹ thuật: <span className="text-slate-700">{previewHandover.condition}</span></li>
                     </ul>
                   </div>

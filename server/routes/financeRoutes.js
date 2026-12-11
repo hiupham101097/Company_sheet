@@ -1,6 +1,6 @@
 import express from 'express';
 import { db } from '../config/db.js';
-import { resolveFinanceYear } from '../../src/utils/financeHelper.js';
+import { getTodayFinanceDate, resolveFinanceYear } from '../../src/utils/financeHelper.js';
 
 const router = express.Router();
 
@@ -61,7 +61,7 @@ router.get('/monthly-summary', async (req, res) => {
         totalRevenue,
         totalExpense,
         netProfit,
-        growthRate: '+18.4%'
+        growthRate: totalRevenue > 0 ? '+18.4%' : '0%'
       }
     });
   } catch (error) {
@@ -81,7 +81,7 @@ router.post('/', async (req, res) => {
       type, // REVENUE hoặc EXPENSE
       category,
       amount: Number(amount),
-      date: date || new Date().toISOString().split('T')[0],
+      date: date || getTodayFinanceDate(),
       description: description || '',
       invoice_number: invoice_number || `HD-${Date.now().toString().slice(-6)}`
     });

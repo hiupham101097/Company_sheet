@@ -59,7 +59,7 @@ export const api = {
   deleteCategory: (id) => request(`/categories/${id}`, { method: 'DELETE' }),
 
   // Tổng quan & Báo cáo & Nhắc hạn 6:00 AM
-  getDashboardSummary: () => request('/reports/dashboard-summary'),
+  getDashboardSummary: (year = getCurrentFinanceYear()) => request(`/reports/dashboard-summary?year=${year}`),
   getRemindersStatus: () => request('/reminders/status'),
   refreshReminders: () => request('/reminders/refresh', { method: 'POST' }),
   getHealth: () => request('/health'),

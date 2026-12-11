@@ -27,8 +27,10 @@ import { hasPermission } from '../../utils/permissionHelper';
 import {
   getAvailableFinanceYears,
   getCurrentFinanceYear,
+  getTodayFinanceDate,
   buildMonthlyFinanceData,
-  countFinanceTransactionsForYear
+  countFinanceTransactionsForYear,
+  summarizeFinanceForYear
 } from '../../utils/financeHelper';
 
 export function FinanceManager({
@@ -48,7 +50,7 @@ export function FinanceManager({
     type: 'REVENUE',
     category: '',
     amount: '',
-    date: new Date().toISOString().split('T')[0],
+    date: getTodayFinanceDate(),
     description: '',
     invoice_number: ''
   });
@@ -106,15 +108,24 @@ export function FinanceManager({
 
   const formatVND = (num) => formatMoneyVN(num);
 
-  const totalRevenue = financeList
+  const yearSummary = useMemo(
+    () => summarizeFinanceForYear(financeList, selectedYear),
+    [financeList, selectedYear]
+  );
+
+  const allTimeRevenue = financeList
     .filter((f) => f.type === 'REVENUE')
-    .reduce((acc, cur) => acc + (cur.amount || 0), 0);
+    .reduce((acc, cur) => acc + (Number(cur.amount) || 0), 0);
 
-  const totalExpense = financeList
+  const allTimeExpense = financeList
     .filter((f) => f.type === 'EXPENSE')
-    .reduce((acc, cur) => acc + (cur.amount || 0), 0);
+    .reduce((acc, cur) => acc + (Number(cur.amount) || 0), 0);
 
-  const netProfit = totalRevenue - totalExpense;
+  const allTimeNetProfit = allTimeRevenue - allTimeExpense;
+
+  const totalRevenue = yearSummary.totalRevenue;
+  const totalExpense = yearSummary.totalExpense;
+  const netProfit = yearSummary.netProfit;
 
   const filteredList = financeList.filter((item) => {
     if (typeFilter === 'ALL') return true;
@@ -158,7 +169,7 @@ export function FinanceManager({
         type: 'REVENUE',
         category: categories[0]?.name || 'Hợp đồng dịch vụ phần mềm',
         amount: '',
-        date: new Date().toISOString().split('T')[0],
+        date: getTodayFinanceDate(),
         description: '',
         invoice_number: ''
       });
@@ -233,40 +244,52 @@ export function FinanceManager({
         <div className="bg-white p-5 rounded-2xl border border-pastel-200/90 shadow-soft card-hover">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-              Tổng Thu Doanh Nghiệp
+              Tổng Thu Năm {selectedYear}
             </span>
             <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
               <ArrowUpRight size={18} />
             </div>
           </div>
           <h3 className="text-2xl font-bold text-slate-800 mt-2">{formatVND(totalRevenue)}</h3>
-          <p className="text-xs text-emerald-600 font-medium mt-1">Nguồn thu từ hợp đồng & dịch vụ</p>
+          <p className="text-xs text-emerald-600 font-medium mt-1">
+            {allTimeRevenue !== totalRevenue
+              ? `Lũy kế các năm: ${formatVND(allTimeRevenue)}`
+              : 'Nguồn thu từ hợp đồng & dịch vụ'}
+          </p>
         </div>
 
         <div className="bg-white p-5 rounded-2xl border border-pastel-200/90 shadow-soft card-hover">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-              Tổng Chi Phí Vận Hành
+              Tổng Chi Năm {selectedYear}
             </span>
             <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
               <ArrowDownRight size={18} />
             </div>
           </div>
           <h3 className="text-2xl font-bold text-slate-800 mt-2">{formatVND(totalExpense)}</h3>
-          <p className="text-xs text-rose-500 font-medium mt-1">Mua sắm thiết bị & chi phí quản trị</p>
+          <p className="text-xs text-rose-500 font-medium mt-1">
+            {allTimeExpense !== totalExpense
+              ? `Lũy kế các năm: ${formatVND(allTimeExpense)}`
+              : 'Mua sắm thiết bị & chi phí quản trị'}
+          </p>
         </div>
 
         <div className="bg-white p-5 rounded-2xl border border-pastel-200/90 shadow-soft card-hover">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-              Lợi Nhuận Ròng (Net Profit)
+              Lợi Nhuận Ròng ({selectedYear})
             </span>
             <div className="w-9 h-9 rounded-xl bg-pastel-100 text-pastel-700 flex items-center justify-center">
               <DollarSign size={18} />
             </div>
           </div>
           <h3 className="text-2xl font-bold text-pastel-700 mt-2">{formatVND(netProfit)}</h3>
-          <p className="text-xs text-slate-400 mt-1">Lợi nhuận ròng tích lũy</p>
+          <p className="text-xs text-slate-400 mt-1">
+            {allTimeNetProfit !== netProfit
+              ? `Lũy kế các năm: ${formatVND(allTimeNetProfit)}`
+              : `Lợi nhuận ròng năm ${selectedYear}`}
+          </p>
         </div>
       </div>
 
@@ -547,7 +570,7 @@ export function FinanceManager({
             <label className="block font-semibold text-slate-700 mb-1.5">Mã hóa đơn / Chứng từ</label>
             <input
               type="text"
-              placeholder="VD: HD-2024-099"
+              placeholder={`VD: HD-${getCurrentFinanceYear()}-099`}
               value={formData.invoice_number}
               onChange={(e) => setFormData({ ...formData, invoice_number: e.target.value })}
               className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-pastel-400 outline-none text-slate-800 font-mono text-xs shadow-xs"

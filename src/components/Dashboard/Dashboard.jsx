@@ -30,7 +30,8 @@ import {
   getCurrentFinanceYear,
   getCurrentFinanceMonth,
   buildMonthlyFinanceData,
-  countFinanceTransactionsForYear
+  countFinanceTransactionsForYear,
+  summarizeFinanceForYear
 } from '../../utils/financeHelper';
 
 export function Dashboard({ summaryData, monthlyData, financeList = [], onNavigate }) {
@@ -58,23 +59,40 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
     [financeList, selectedYear]
   );
 
+  const selectedYearSummary = useMemo(
+    () => summarizeFinanceForYear(financeList, selectedYear),
+    [financeList, selectedYear]
+  );
+
+  const currentYear = getCurrentFinanceYear();
+  const hasFinanceList = financeList.length > 0;
+  const fallbackYearMatches = (stats.financeYear || monthlyData?.year) === selectedYear;
+  const selectedRevenue = hasFinanceList
+    ? selectedYearSummary.totalRevenue
+    : (fallbackYearMatches ? Number(stats.totalRevenue) || 0 : 0);
+  const selectedExpense = hasFinanceList
+    ? selectedYearSummary.totalExpense
+    : (fallbackYearMatches ? Number(stats.totalExpense) || 0 : 0);
+  const selectedNetProfit = selectedRevenue - selectedExpense;
+
   const formatVND = (num) => {
     return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(num || 0);
   };
 
   const handleExportQuickReport = () => {
     const reportData = [
+      { 'Chỉ số': 'Năm thống kê tài chính', 'Giá trị': selectedYear },
       { 'Chỉ số': 'Tổng số lượng tài sản', 'Giá trị': stats.totalAssets || 0 },
       { 'Chỉ số': 'Tài sản đang cấp phát sử dụng', 'Giá trị': stats.inUseAssets || 0 },
       { 'Chỉ số': 'Tổng giá trị tài sản', 'Giá trị': formatVND(stats.totalAssetValue) },
-      { 'Chỉ số': 'Doanh thu', 'Giá trị': formatVND(stats.totalRevenue) },
-      { 'Chỉ số': 'Chi phí vận hành', 'Giá trị': formatVND(stats.totalExpense) },
-      { 'Chỉ số': 'Lợi nhuận ròng', 'Giá trị': formatVND(stats.netProfit) },
+      { 'Chỉ số': `Doanh thu (${selectedYear})`, 'Giá trị': formatVND(selectedRevenue) },
+      { 'Chỉ số': `Chi phí vận hành (${selectedYear})`, 'Giá trị': formatVND(selectedExpense) },
+      { 'Chỉ số': `Lợi nhuận ròng (${selectedYear})`, 'Giá trị': formatVND(selectedNetProfit) },
       { 'Chỉ số': 'Công việc đang chờ xử lý', 'Giá trị': stats.pendingTasksCount || 0 },
       { 'Chỉ số': 'Công việc quá hạn', 'Giá trị': stats.overdueTasksCount || 0 },
       { 'Chỉ số': 'Hợp đồng đang hiệu lực', 'Giá trị': stats.activeContractsCount || 0 },
     ];
-    exportToExcel(reportData, 'Bao_Cao_Tong_Hop_Doanh_Nghiep', 'Tổng Quan');
+    exportToExcel(reportData, `Bao_Cao_Tong_Hop_Doanh_Nghiep_${selectedYear}`, 'Tổng Quan');
   };
 
   const todayStr = new Intl.DateTimeFormat('vi-VN', {
@@ -85,34 +103,43 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
     year: 'numeric'
   }).format(new Date());
 
-  // Tính toán tỷ lệ tăng trưởng so với tháng trước từ số liệu thực tế của năm hiện tại (theo giờ VN)
+  // Tính toán tỷ lệ tăng trưởng đúng theo năm đang chọn & múi giờ VN
   const getRevenueGrowth = () => {
-    const activeYear = getCurrentFinanceYear();
-    const list = financeList.length > 0
-      ? buildMonthlyFinanceData(financeList, activeYear)
-      : (monthlyData?.year === activeYear ? monthlyData?.monthlyData || [] : []);
-    const totalRev = Number(stats.totalRevenue) || 0;
-
-    // Nếu tài khoản mới hoàn toàn hoặc chưa có doanh thu
-    if (totalRev === 0) {
-      return { type: 'empty', label: 'Chưa có dữ liệu phát sinh' };
+    if (selectedYear !== currentYear) {
+      if (selectedRevenue === 0 && selectedExpense === 0 && yearTxCount === 0) {
+        return { type: 'empty', label: `Chưa có dữ liệu năm ${selectedYear}` };
+      }
+      return {
+        type: 'year',
+        year: selectedYear,
+        count: yearTxCount,
+        label: `${yearTxCount} giao dịch trong năm ${selectedYear}`
+      };
     }
 
-    if (!list || list.length === 0) return null;
+    if (selectedRevenue === 0) {
+      return { type: 'empty', label: `Chưa có doanh thu năm ${selectedYear}` };
+    }
+
+    if (!chartData || chartData.length === 0) return null;
 
     const currentMonthNum = getCurrentFinanceMonth(); // 1 - 12
-    const currentIdx = list.findIndex((item) => item.month === `T${currentMonthNum}`);
+    const currentIdx = chartData.findIndex((item) => item.month === `T${currentMonthNum}`);
 
-    const curr = currentIdx >= 0 ? Number(list[currentIdx]?.revenue) || 0 : 0;
-    let prev = currentIdx > 0 ? Number(list[currentIdx - 1]?.revenue) || 0 : 0;
+    const curr = currentIdx >= 0 ? Number(chartData[currentIdx]?.revenue) || 0 : 0;
+    let prev = currentIdx > 0 ? Number(chartData[currentIdx - 1]?.revenue) || 0 : 0;
 
-    if (currentMonthNum === 1 && financeList.length > 0) {
-      const prevYearList = buildMonthlyFinanceData(financeList, activeYear - 1);
+    if (currentMonthNum === 1 && hasFinanceList) {
+      const prevYearList = buildMonthlyFinanceData(financeList, currentYear - 1);
       prev = Number(prevYearList[11]?.revenue) || 0;
     }
 
+    if (curr === 0) {
+      return { type: 'month_empty', label: `Tháng ${currentMonthNum}/${currentYear} chưa phát sinh` };
+    }
+
     if (prev === 0 && curr > 0) {
-      return { type: 'new', label: 'Khởi tạo tháng này' };
+      return { type: 'new', label: `Khởi tạo tháng ${currentMonthNum}/${currentYear}` };
     }
 
     if (prev > 0) {
@@ -192,14 +219,14 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-              Doanh thu
+              Doanh thu ({selectedYear})
             </span>
             <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center group-hover:scale-105 transition-transform">
               <TrendingUp size={20} />
             </div>
           </div>
           <div className="mt-3">
-            <h3 className="text-2xl font-bold text-slate-800 tracking-tight">{formatVND(stats.totalRevenue)}</h3>
+            <h3 className="text-2xl font-bold text-slate-800 tracking-tight">{formatVND(selectedRevenue)}</h3>
             <div className="flex items-center gap-1.5 mt-1 min-h-[20px]">
               {revenueGrowth?.type === 'up' && (
                 <>
@@ -216,18 +243,30 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
               {revenueGrowth?.type === 'new' && (
                 <>
                   <Badge variant="success">Khởi tạo</Badge>
-                  <span className="text-xs text-slate-400">Tháng phát sinh đầu tiên</span>
+                  <span className="text-xs text-slate-400">{revenueGrowth.label}</span>
                 </>
+              )}
+              {revenueGrowth?.type === 'year' && (
+                <>
+                  <Badge variant="info">Năm {revenueGrowth.year}</Badge>
+                  <span className="text-xs text-slate-400">{revenueGrowth.label}</span>
+                </>
+              )}
+              {revenueGrowth?.type === 'month_empty' && (
+                <span className="text-xs text-slate-400 flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                  {revenueGrowth.label}
+                </span>
               )}
               {(!revenueGrowth || revenueGrowth.type === 'empty') && (
                 <span className="text-xs text-slate-400 flex items-center gap-1.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-slate-300"></span>
-                  Chưa có dữ liệu phát sinh
+                  {revenueGrowth?.label || `Chưa có dữ liệu năm ${selectedYear}`}
                 </span>
               )}
             </div>
             <p className="text-[11px] text-slate-400 mt-2">
-              Lợi nhuận ròng: <span className="font-semibold text-emerald-600">{formatVND(stats.netProfit)}</span>
+              Lợi nhuận ròng: <span className={`font-semibold ${selectedNetProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{formatVND(selectedNetProfit)}</span>
             </p>
           </div>
         </div>

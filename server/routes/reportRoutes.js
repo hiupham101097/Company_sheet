@@ -1,5 +1,10 @@
 import express from 'express';
 import { db } from '../config/db.js';
+import {
+  getTodayFinanceDate,
+  resolveFinanceYear,
+  summarizeFinanceForYear
+} from '../../src/utils/financeHelper.js';
 
 const router = express.Router();
 
@@ -12,7 +17,8 @@ router.get('/dashboard-summary', async (req, res) => {
     const contracts = await db.getCollection('contracts');
     const users = await db.getCollection('users');
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getTodayFinanceDate();
+    const targetYear = resolveFinanceYear(req.query.year);
 
     // Thống kê tài sản
     const totalAssets = assets.length;
@@ -28,14 +34,17 @@ router.get('/dashboard-summary', async (req, res) => {
       return diffDays >= 0 && diffDays <= 3;
     });
 
-    // Thống kê tài chính
-    const totalRevenue = finance
+    // Thống kê tài chính theo năm hiện tại / được chọn
+    const yearSummary = summarizeFinanceForYear(finance, targetYear);
+    const allTimeRevenue = finance
       .filter((f) => f.type === 'REVENUE')
       .reduce((acc, cur) => acc + (cur.amount || 0), 0);
-    const totalExpense = finance
+    const allTimeExpense = finance
       .filter((f) => f.type === 'EXPENSE')
       .reduce((acc, cur) => acc + (cur.amount || 0), 0);
-    const netProfit = totalRevenue - totalExpense;
+    const totalRevenue = yearSummary.totalRevenue;
+    const totalExpense = yearSummary.totalExpense;
+    const netProfit = yearSummary.netProfit;
 
     // Hợp đồng sắp hết hạn trong 30 ngày
     const expiringContracts = contracts.filter((c) => {
@@ -83,6 +92,10 @@ router.get('/dashboard-summary', async (req, res) => {
           totalRevenue,
           totalExpense,
           netProfit,
+          financeYear: targetYear,
+          allTimeRevenue,
+          allTimeExpense,
+          allTimeNetProfit: allTimeRevenue - allTimeExpense,
           activeContractsCount: contracts.filter((c) => c.status === 'ACTIVE').length,
           totalUsersCount: users.length
         },

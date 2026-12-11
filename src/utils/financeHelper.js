@@ -10,12 +10,27 @@ const financeMonthFormatter = new Intl.DateTimeFormat('en', {
   month: 'numeric'
 });
 
+const financeDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: FINANCE_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+});
+
 export function getCurrentFinanceYear(now = new Date()) {
   return Number(financeYearFormatter.format(now));
 }
 
 export function getCurrentFinanceMonth(now = new Date()) {
   return Number(financeMonthFormatter.format(now));
+}
+
+export function getTodayFinanceDate(now = new Date()) {
+  return financeDateFormatter.format(now);
+}
+
+export function getCurrentFinanceYearMonth(now = new Date()) {
+  return getTodayFinanceDate(now).slice(0, 7);
 }
 
 export function resolveFinanceYear(requestedYear) {
@@ -98,4 +113,34 @@ export function buildMonthlyFinanceData(financeList = [], year) {
 export function countFinanceTransactionsForYear(financeList = [], year) {
   const prefix = `${year}-`;
   return (financeList || []).filter((item) => String(item?.date || '').startsWith(prefix)).length;
+}
+
+/**
+ * Summarize revenue, expense, net profit, and transaction count for a given year.
+ */
+export function summarizeFinanceForYear(financeList = [], year) {
+  const targetYear = Number(year) || getCurrentFinanceYear();
+  const prefix = `${targetYear}-`;
+  let totalRevenue = 0;
+  let totalExpense = 0;
+  let count = 0;
+
+  (financeList || []).forEach((item) => {
+    if (!String(item?.date || '').startsWith(prefix)) return;
+    count += 1;
+    const amt = Number(item.amount) || 0;
+    if (item.type === 'REVENUE') {
+      totalRevenue += amt;
+    } else if (item.type === 'EXPENSE') {
+      totalExpense += amt;
+    }
+  });
+
+  return {
+    year: targetYear,
+    totalRevenue,
+    totalExpense,
+    netProfit: totalRevenue - totalExpense,
+    count
+  };
 }

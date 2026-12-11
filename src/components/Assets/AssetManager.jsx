@@ -20,6 +20,7 @@ import { exportToExcel } from '../../utils/exportExcel';
 import { api } from '../../services/api';
 import { formatMoneyVN } from '../../utils/formatters';
 import { hasPermission } from '../../utils/permissionHelper';
+import { getCurrentFinanceYear } from '../../utils/financeHelper';
 
 export function AssetManager({ 
   assets = [], 
@@ -482,7 +483,7 @@ export function AssetManager({
               <label className="block font-semibold text-slate-700 mb-1">Số Serial / IMEI</label>
               <input
                 type="text"
-                placeholder="VD: DLXPS-2024-X"
+                placeholder={`VD: DLXPS-${getCurrentFinanceYear()}-X`}
                 value={formData.serial_number}
                 onChange={(e) => setFormData({ ...formData, serial_number: e.target.value })}
                 className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-pastel-400 outline-none text-slate-800 font-mono"
