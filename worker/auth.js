@@ -1,17 +1,19 @@
-import { createHash, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { pbkdf2 } from '@noble/hashes/pbkdf2.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 
-const derivePassword = promisify(pbkdf2);
-const passwordPrefix = 'pbkdf2-sha256:';
-const passwordIterations = 600_000;
+const derivePassword = promisify(scrypt);
+const passwordPrefix = 'scrypt-32768-8-3:';
+const scryptOptions = { N: 32_768, r: 8, p: 3, maxmem: 48 * 1024 * 1024 };
 const sessionAge = 12 * 60 * 60;
 const cookieName = 'omni_session';
 const digest = (value) => createHash('sha256').update(value).digest();
 
 export async function hashPassword(password) {
   const salt = randomBytes(16);
-  const hash = await derivePassword(password, salt, passwordIterations, 32, 'sha256');
+  const hash = await derivePassword(password, salt, 32, scryptOptions);
   return `${passwordPrefix}${salt.toString('hex')}:${hash.toString('hex')}`;
 }
 
@@ -21,13 +23,17 @@ export function isLegacyPassword(stored) {
 
 export async function verifyPassword(password, stored) {
   if (typeof password !== 'string' || password.length > 256 || !stored) return false;
-  if (isLegacyPassword(stored)) {
+  const match = /^(scrypt-32768-8-3|pbkdf2-sha256):([a-f0-9]{32}):([a-f0-9]{64})$/.exec(stored);
+  if (!match) {
+    if (stored.startsWith(passwordPrefix) || stored.startsWith('pbkdf2-sha256:')) return false;
     return timingSafeEqual(digest(password), digest(stored));
   }
-  const match = /^pbkdf2-sha256:([a-f0-9]{32}):([a-f0-9]{64})$/.exec(stored);
-  if (!match) return false;
-  const hash = await derivePassword(password, Buffer.from(match[1], 'hex'), passwordIterations, 32, 'sha256');
-  return timingSafeEqual(hash, Buffer.from(match[2], 'hex'));
+  const salt = Buffer.from(match[2], 'hex');
+  // Workers caps native PBKDF2 at 100,000 iterations. Keep existing hashes valid until login upgrades them.
+  const hash = match[1] === 'pbkdf2-sha256'
+    ? pbkdf2(sha256, password, salt, { c: 600_000, dkLen: 32 })
+    : await derivePassword(password, salt, 32, scryptOptions);
+  return timingSafeEqual(hash, Buffer.from(match[3], 'hex'));
 }
 
 function sessionHash(c) {

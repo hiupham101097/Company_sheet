@@ -21,6 +21,7 @@
     "start": "npm run dev:server"
   },
   "dependencies": {
+    "@noble/hashes": "^2.5.0",
     "clsx": "^2.1.1",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { pbkdf2Sync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker from '../worker/index.js';
+import { hashPassword, isLegacyPassword, verifyPassword } from '../worker/auth.js';
 
 function createFixture(t) {
   const sqlite = new DatabaseSync(':memory:');
@@ -47,6 +49,19 @@ function createFixture(t) {
 }
 
 const password = 'fixture-test-password';
+
+test('password verification supports existing PBKDF2 hashes and new scrypt hashes', async () => {
+  const salt = Buffer.alloc(16, 1);
+  const oldHash = pbkdf2Sync(password, salt, 600_000, 32, 'sha256');
+  const legacy = `pbkdf2-sha256:${salt.toString('hex')}:${oldHash.toString('hex')}`;
+  assert.equal(await verifyPassword(password, legacy), true);
+  assert.equal(isLegacyPassword(legacy), true);
+  const current = await hashPassword(password);
+  assert.match(current, /^scrypt-32768-8-3:/);
+  assert.equal(await verifyPassword(password, current), true);
+  assert.equal(await verifyPassword('incorrect', current), false);
+  assert.equal(isLegacyPassword(current), false);
+});
 
 async function register(api, email) {
   const sent = await api('/auth/send-registration-otp', { body: { admin_email: email } });
