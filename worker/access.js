@@ -1,8 +1,10 @@
 import { hasPermission } from '../src/utils/permissionHelper.js';
 import { readSession } from './auth.js';
+import { allowsPublicDemo, publicDemoCompany } from './publicDemo.js';
 
 const publicEndpoints = new Set([
   'POST /api/auth/login', 'POST /api/auth/send-registration-otp',
+  'POST /api/auth/public-demo',
   'POST /api/auth/register-company', 'POST /api/auth/accept-invitation', 'GET /api/plans', 'GET /api/health'
 ]);
 
@@ -54,6 +56,9 @@ export async function authorize(c, next) {
     return c.json({ success: false, message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' }, 401);
   }
   c.set('user', user);
+  if (user.company_id === publicDemoCompany && !allowsPublicDemo(method, path)) {
+    return c.json({ success: false, message: 'Bản demo cho phép xem dữ liệu mẫu. Đăng ký doanh nghiệp để lưu thay đổi.' }, 403);
+  }
 
   if (user.role === 'SUPER_ADMIN') return next();
   if (!user.company_id || ['SYSTEM', 'ALL'].includes(user.company_id) || path.startsWith('/api/super-admin/')) return denied();

@@ -92,6 +92,33 @@ test('registration challenges enforce resend delay and a per-code attempt limit'
   assert.equal(sqlite.prepare('SELECT count(*) AS count FROM users').get().count, 0);
 });
 
+test('public demo supports three roles and keeps customer data and writes out of demo sessions', async (t) => {
+  const { api, sqlite } = createFixture(t);
+  sqlite.exec(readFileSync(new URL('../server/config/public_demo.sql', import.meta.url), 'utf8'));
+  const customer = await register(api, 'customer@example.test');
+  sqlite.prepare(`INSERT INTO assets (id, code, name, category, company_id)
+    VALUES ('private-asset', 'PRIVATE', 'Private asset', 'Other', ?)`).run(customer.user.company_id);
+  assert.equal((await api('/auth/public-demo', { body: { role: 'SUPER_ADMIN' } })).status, 400);
+
+  for (const role of ['ADMIN', 'MANAGER', 'STAFF']) {
+    const login = await api('/auth/public-demo', { body: { role } });
+    assert.equal(login.status, 200, await login.clone().text());
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    const user = (await login.json()).data.user;
+    assert.equal(user.role, role);
+    assert.equal(user.company_id, 'comp_public_demo');
+    assert.equal((await api('/auth/session', { cookie })).status, 200);
+    assert.equal((await api('/reports/dashboard-summary', { cookie })).status, 200);
+    assert.equal((await api('/assets', { cookie, body: { name: 'Write attempt' } })).status, 403);
+    assert.equal((await api('/super-admin/overview', { cookie })).status, 403);
+    if (role === 'ADMIN') {
+      const assets = (await (await api('/assets', { cookie })).json()).data;
+      assert.deepEqual(assets.map(({ id }) => id).sort(), ['public_demo_asset_laptop', 'public_demo_asset_monitor']);
+    }
+    assert.equal((await api('/auth/logout', { cookie, method: 'POST' })).status, 200);
+  }
+});
+
 test('registration and invitations are single-use, and staff responses omit restricted data', async (t) => {
   const { api, sqlite } = createFixture(t);
   const admin = await register(api, 'admin@example.test');

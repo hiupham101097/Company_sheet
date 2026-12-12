@@ -272,6 +272,11 @@ export default function App() {
         />
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto animate-fade-in">
+          {currentUser.company_id === 'comp_public_demo' && (
+            <p role="status" className="mb-4 rounded-lg bg-pastel-50 px-3 py-2 text-sm text-slate-700">
+              Bạn đang xem dữ liệu mẫu. Đăng ký doanh nghiệp để lưu thay đổi.
+            </p>
+          )}
           {logoutError && <p role="alert" className="mb-4 text-red-700">{logoutError}</p>}
           {dataError && (
             <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">

@@ -47,7 +47,7 @@ const sessionSchema = `CREATE TABLE IF NOT EXISTS auth_sessions (
   expires_at INTEGER NOT NULL
 )`;
 
-export async function createSession(c, userId) {
+export async function createSession(c, userId, maxAge = sessionAge) {
   const db = c.env.DB;
   const token = randomBytes(32).toString('hex');
   const previous = sessionHash(c);
@@ -56,11 +56,11 @@ export async function createSession(c, userId) {
   await db.batch([
     db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').bind(now),
     db.prepare('INSERT INTO auth_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
-      .bind(digest(token).toString('hex'), userId, now + sessionAge),
+      .bind(digest(token).toString('hex'), userId, now + maxAge),
     ...(previous ? [db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').bind(previous)] : [])
   ]);
   setCookie(c, cookieName, token, {
-    path: '/', httpOnly: true, sameSite: 'Lax', maxAge: sessionAge,
+    path: '/', httpOnly: true, sameSite: 'Lax', maxAge,
     secure: new URL(c.req.url).protocol === 'https:'
   });
 }

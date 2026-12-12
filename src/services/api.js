@@ -32,6 +32,7 @@ export const api = {
 
   // Xác thực đăng nhập & Đăng ký doanh nghiệp
   login: (credentials) => request('/auth/login', { method: 'POST', body: JSON.stringify(credentials) }),
+  loginPublicDemo: (role) => request('/auth/public-demo', { method: 'POST', body: JSON.stringify({ role }) }),
   acceptInvitation: (data) => request('/auth/accept-invitation', { method: 'POST', body: JSON.stringify(data) }),
   getSession: () => request('/auth/session'),
   logout: () => request('/auth/logout', { method: 'POST' }),

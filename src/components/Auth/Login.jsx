@@ -59,6 +59,19 @@ export function Login({ onLoginSuccess }) {
     }
   }, [otpCountdown]);
 
+  const handlePublicDemo = async (role) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await api.loginPublicDemo(role);
+      onLoginSuccess?.(response.data.user);
+    } catch (error) {
+      setError(error.message || 'Không mở được bản demo. Vui lòng thử lại.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -229,13 +242,18 @@ export function Login({ onLoginSuccess }) {
         {/* ================= MODE: LOGIN ================= */}
         {mode === 'LOGIN' && (
           <div className="space-y-6">
-            {import.meta.env.DEV && (
-              <button type="button" className="text-xs font-semibold text-pastel-700 underline" onClick={() => {
-                setEmail('local-admin@omniassets.test');
-                setPassword('omni-local-demo');
-                setError(null);
-              }}>Điền tài khoản demo local</button>
-            )}
+            <section aria-labelledby="demo-title" className="space-y-2 rounded-xl border border-pastel-200 bg-pastel-50/60 p-3">
+              <h2 id="demo-title" className="text-sm font-bold text-slate-800">Trải nghiệm demo</h2>
+              <p className="text-xs text-slate-600">Chọn vai trò để xem dữ liệu mẫu.</p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {Object.entries({ ADMIN: 'Quản trị viên', MANAGER: 'Quản lý', STAFF: 'Nhân viên' }).map(([role, label]) => (
+                  <button key={role} type="button" disabled={loading} onClick={() => handlePublicDemo(role)}
+                    className="rounded-lg border border-pastel-300 bg-white px-2 py-2 text-xs font-semibold text-pastel-700 hover:bg-pastel-100 focus-visible:ring-2 focus-visible:ring-pastel-600 disabled:opacity-60">
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </section>
             {/* Login Form */}
             <form onSubmit={handleLogin} className="space-y-4 pt-1">
               <div>

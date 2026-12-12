@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { authorize, getTenantContext, permissionsFor } from './access.js';
+import { publicDemoCompany, publicDemoUsers } from './publicDemo.js';
 import { invitationLifetime, issueCode, localEnrollment, randomToken, registrationSecret, tokenHash, validEmail, verifyCode } from './enrollment.js';
 import { createSession, endSession, hashPassword, isLegacyPassword, revokeOtherSessions, verifyPassword } from './auth.js';
 import {
@@ -225,6 +226,20 @@ app.use('*', async (c, next) => {
 app.use('/api/*', authorize);
 app.get('/api/health', (c) => c.json({ status: 'online' }));
 app.get('/api/auth/session', (c) => c.json({ success: true, data: { user: c.get('user') } }));
+app.post('/api/auth/public-demo', async (c) => {
+  const { role } = await c.req.json().catch(() => ({}));
+  if (!Object.hasOwn(publicDemoUsers, role)) {
+    return c.json({ success: false, message: 'Chọn một vai trò demo hợp lệ.' }, 400);
+  }
+  const user = await c.env.DB.prepare(`
+    SELECT u.id, u.name, u.email, u.role, u.department, u.status, u.company_id, t.company_name
+    FROM users u JOIN company_tenants t ON t.id = u.company_id
+    WHERE u.id = ? AND u.company_id = ? AND u.role = ? AND u.status = 'ACTIVE' AND u.password = ''
+  `).bind(publicDemoUsers[role], publicDemoCompany, role).first();
+  if (!user) return c.json({ success: false, message: 'Bản demo tạm thời chưa mở.' }, 503);
+  await createSession(c, user.id, 60 * 60);
+  return c.json({ success: true, data: { user } });
+});
 app.post('/api/auth/logout', async (c) => {
   await endSession(c);
   return c.json({ success: true });
@@ -3493,8 +3508,11 @@ const companyRestrictedSettings = /^(?:license_|bank_)/;
 
 app.get('/api/settings', async (c) => {
   const db = c.env.DB;
-  await initSettingsTable(db);
   const { companyId, isSuperAdmin } = getTenantContext(c);
+  if (companyId === publicDemoCompany) {
+    return c.json({ success: true, data: { settings: { company_name: 'OMNI ASSETS Demo' }, raw: [] } });
+  }
+  await initSettingsTable(db);
   const { results } = await db.prepare('SELECT * FROM system_settings ORDER BY category, key').all();
   const rows = results.filter(({ key }) => !privateSettings.has(key));
   const settings = Object.fromEntries(rows.map(({ key, value }) => [key, value]));

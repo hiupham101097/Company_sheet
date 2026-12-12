@@ -45,6 +45,7 @@ if (users.results.length === 0) {
   execute('--command', "ALTER TABLE users ADD COLUMN password TEXT NOT NULL DEFAULT ''");
 }
 execute('--file', 'server/config/0002_release_auth.sql');
+execute('--file', 'server/config/public_demo.sql');
 
 const [demo] = execute('--command', "SELECT id FROM users WHERE id = 'local_demo_admin'");
 if (demo.results.length === 0) {
