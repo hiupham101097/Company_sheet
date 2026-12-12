@@ -4,8 +4,9 @@ CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   email TEXT UNIQUE NOT NULL,
+  password TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'STAFF', -- ADMIN, MANAGER, STAFF
-  department TEXT NOT NULL,
+  department TEXT NOT NULL DEFAULT '',
   phone TEXT,
   avatar TEXT,
   status TEXT NOT NULL DEFAULT 'ACTIVE',
@@ -47,6 +48,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   due_date DATETIME NOT NULL,
   priority TEXT NOT NULL DEFAULT 'MEDIUM', -- LOW, MEDIUM, HIGH, URGENT
   status TEXT NOT NULL DEFAULT 'PENDING', -- PENDING, IN_PROGRESS, COMPLETED, OVERDUE
+  urgency TEXT,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (assigned_to_user_id) REFERENCES users(id)
 );
@@ -62,6 +64,8 @@ CREATE TABLE IF NOT EXISTS contracts (
   end_date DATE NOT NULL,
   status TEXT NOT NULL DEFAULT 'ACTIVE', -- DRAFT, ACTIVE, EXPIRED, TERMINATED
   notes TEXT,
+  terms TEXT,
+  appendices TEXT,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -78,6 +82,70 @@ CREATE TABLE IF NOT EXISTS handover_protocols (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (asset_id) REFERENCES assets(id),
   FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  code TEXT,
+  description TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ai_contract_templates (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  type TEXT NOT NULL,
+  category_name TEXT,
+  summary TEXT,
+  structure_schema TEXT,
+  sample_content TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS company_tenants (
+  id TEXT PRIMARY KEY,
+  company_name TEXT NOT NULL,
+  tax_id TEXT,
+  admin_name TEXT,
+  admin_email TEXT,
+  admin_phone TEXT,
+  plan_code TEXT NOT NULL DEFAULT 'TRIAL_2M',
+  license_status TEXT NOT NULL DEFAULT 'ACTIVE',
+  start_date DATE,
+  expire_date DATE,
+  revenue REAL NOT NULL DEFAULT 0,
+  notes TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS license_keys (
+  id TEXT PRIMARY KEY,
+  license_key TEXT UNIQUE NOT NULL,
+  plan_code TEXT NOT NULL,
+  plan_name TEXT,
+  company_id TEXT,
+  company_name TEXT,
+  duration_months INTEGER NOT NULL DEFAULT 12,
+  price REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ACTIVE',
+  notes TEXT,
+  activated_at DATETIME,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS license_orders (
+  id TEXT PRIMARY KEY,
+  company_id TEXT,
+  company_name TEXT NOT NULL,
+  plan_code TEXT NOT NULL,
+  plan_name TEXT,
+  amount REAL NOT NULL DEFAULT 0,
+  payment_status TEXT NOT NULL DEFAULT 'PENDING',
+  order_date DATE NOT NULL,
+  notes TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS attendance (

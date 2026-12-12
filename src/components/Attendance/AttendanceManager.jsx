@@ -54,7 +54,7 @@ export function AttendanceManager({
   const currentMonthKey = useMemo(() => todayStr.slice(0, 7), [todayStr]);
 
   // Daily check-in terminal state
-  const [selectedUser, setSelectedUser] = useState(users[0]?.id || 'usr_1');
+  const selectedUser = currentUser?.id;
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(false);
   const [currentTime, setCurrentTime] = useState('');
@@ -166,14 +166,11 @@ export function AttendanceManager({
   const [emailFeedback, setEmailFeedback] = useState(null);
 
   const handleSendTimesheetEmail = async (item) => {
-    if (!item?.user?.email) {
-      alert(`Nhân viên ${item?.user?.name || ''} chưa có địa chỉ email.`);
-      return;
-    }
+    if (!item?.user?.id) return;
 
     const monthTarget = selectedMonth === 'ALL' ? currentMonthKey : selectedMonth;
     const confirmSend = window.confirm(
-      `Gửi phiếu báo cáo công tháng ${monthTarget} đến email: ${item.user.email} (${item.user.name})?`
+      `Gửi phiếu báo cáo công tháng ${monthTarget} đến email công ty đã lưu của ${item.user.name}?`
     );
     if (!confirmSend) return;
 
@@ -182,8 +179,6 @@ export function AttendanceManager({
       setEmailFeedback(null);
       const res = await api.sendTimesheetEmail({
         user_id: item.user.id,
-        user_name: item.user.name,
-        email: item.user.email,
         month: monthTarget,
         totalDaysWorked: item.totalDaysWorked,
         totalHours: item.totalHours,
@@ -198,7 +193,7 @@ export function AttendanceManager({
       if (res.success) {
         setEmailFeedback({
           type: 'success',
-          text: `Đã gửi thành công phiếu công tháng ${monthTarget} đến ${item.user.email}!`
+          text: res.message || `Đã gửi phiếu công tháng ${monthTarget} cho ${item.user.name}.`
         });
         setTimeout(() => setEmailFeedback(null), 5000);
       } else {
@@ -235,12 +230,6 @@ export function AttendanceManager({
     const interval = setInterval(updateTime, 1000);
     return () => clearInterval(interval);
   }, []);
-
-  useEffect(() => {
-    if (users.length > 0 && (!selectedUser || !users.some((u) => u.id === selectedUser))) {
-      setSelectedUser(users[0].id);
-    }
-  }, [users, selectedUser]);
 
   const statusMap = {
     ON_TIME: { label: 'Đúng giờ', variant: 'success', dot: 'bg-emerald-500' },
@@ -823,7 +812,7 @@ export function AttendanceManager({
       {activeSubTab === 'ACCOUNTING' && (
         <div className="space-y-6">
           {/* Accounting KPI Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {canViewAll && <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-5 rounded-2xl border border-pastel-200/90 shadow-soft card-hover">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
@@ -902,7 +891,7 @@ export function AttendanceManager({
                 )}
               </p>
             </div>
-          </div>
+          </div>}
 
           {/* Filter Bar: Month Selector, Department & Employee Search */}
           <div className="bg-white p-4 rounded-3xl border border-pastel-200/90 shadow-soft space-y-3">
@@ -1280,20 +1269,12 @@ export function AttendanceManager({
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
               <div className="md:col-span-4 min-w-0">
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                <p className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
                   Nhân Sự Điểm Danh
-                </label>
-                <select
-                  value={selectedUser}
-                  onChange={(e) => setSelectedUser(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold border border-pastel-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-pastel-400 text-slate-800 shadow-xs truncate"
-                >
-                  {users.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name} — {u.department}
-                    </option>
-                  ))}
-                </select>
+                </p>
+                <p className="truncate rounded-xl border border-pastel-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-800">
+                  {currentUser?.name}
+                </p>
               </div>
 
               <div className="md:col-span-4 min-w-0">

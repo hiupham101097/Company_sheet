@@ -1,5 +1,7 @@
 import { Hono } from 'hono';
-import { cors } from 'hono/cors';
+import { authorize, getTenantContext, permissionsFor } from './access.js';
+import { invitationLifetime, issueCode, localEnrollment, randomToken, registrationSecret, tokenHash, validEmail, verifyCode } from './enrollment.js';
+import { createSession, endSession, hashPassword, isLegacyPassword, revokeOtherSessions, verifyPassword } from './auth.js';
 import {
   resolveFinanceYear,
   getCurrentFinanceYear,
@@ -10,7 +12,7 @@ import {
 
 const app = new Hono();
 
-app.use('/api/*', cors({ origin: '*' }));
+
 
 // ========================================================
 // SECURITY SHIELD: RATE LIMITING & ANTI-BOT SCANNER & HEADERS
@@ -220,42 +222,14 @@ app.use('*', async (c, next) => {
 // ==========================================
 // TENANT CONTEXT HELPER (MULTI-TENANCY)
 // ==========================================
-async function getTenantContext(c) {
-  let companyId = c.req.header('x-company-id');
-  const userId = c.req.header('x-user-id');
-  const userRole = c.req.header('x-user-role');
+app.use('/api/*', authorize);
+app.get('/api/health', (c) => c.json({ status: 'online' }));
+app.get('/api/auth/session', (c) => c.json({ success: true, data: { user: c.get('user') } }));
+app.post('/api/auth/logout', async (c) => {
+  await endSession(c);
+  return c.json({ success: true });
+});
 
-  if (userRole === 'SUPER_ADMIN') {
-    return {
-      companyId: (companyId && companyId !== 'SYSTEM' && companyId !== 'ALL') ? companyId : 'ALL',
-      isSuperAdmin: true,
-      userId
-    };
-  }
-
-  if (!companyId || companyId === 'undefined' || companyId === 'null') {
-    if (userId) {
-      const u = await c.env.DB.prepare('SELECT company_id, role FROM users WHERE id = ?').bind(userId).first().catch(() => null);
-      if (u?.role === 'SUPER_ADMIN') {
-        return { companyId: 'ALL', isSuperAdmin: true, userId };
-      }
-      companyId = u?.company_id;
-    }
-  }
-
-  // Fallback to comp_1 (demo company) if undefined
-  if (!companyId || companyId === 'undefined' || companyId === 'null') {
-    companyId = 'comp_1';
-  }
-
-  return {
-    companyId,
-    isSuperAdmin: false,
-    userId
-  };
-}
-
-// ==========================================
 // ==========================================
 // 7 DEDICATED SENDER MAILBOXES & ROUTING SPECIFICATION
 // ==========================================
@@ -669,7 +643,9 @@ function getTestEmailHtml({ companyName, provider, recipientEmail }) {
   });
 }
 
-function getWelcomeUserEmailHtml({ companyName, userName, userEmail, password, role, department, loginUrl }) {
+function getWelcomeUserEmailHtml({ companyName, userName, userEmail, role, department, invitationUrl }) {
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  const escape = (value) => String(value).replace(/[&<>"']/g, (character) => entities[character]);
   const roleNameMap = {
     'ADMIN': 'Quản Trị Viên (Admin)',
     'MANAGER': 'Quản Lý (Manager)',
@@ -679,29 +655,28 @@ function getWelcomeUserEmailHtml({ companyName, userName, userEmail, password, r
   const roleDisplay = roleNameMap[role] || role;
 
   const content = `
-    <p>Xin chào <strong>${userName}</strong>,</p>
-    <p>Chào mừng bạn gia nhập <strong>${companyName || 'OMNI ASSETS & LOGISTICS'}</strong>! Tài khoản truy cập hệ thống quản trị của bạn đã được khởi tạo thành công:</p>
+    <p>Xin chào <strong>${escape(userName)}</strong>,</p>
+    <p>Chào mừng bạn gia nhập <strong>${escape(companyName || 'OMNI ASSETS & LOGISTICS')}</strong>! Tài khoản của bạn đang chờ kích hoạt.</p>
     
     <div class="card" style="border-left: 4px solid #059669;">
       <table style="margin: 0;">
-        <tr><td style="width: 35%; font-weight: bold; border:none;">Họ và tên:</td><td style="border:none; font-weight: 600;">${userName}</td></tr>
-        <tr><td style="font-weight: bold; border:none;">Tên đăng nhập (Email):</td><td style="border:none; font-family: monospace; font-weight: bold; color: #059669;">${userEmail}</td></tr>
-        <tr><td style="font-weight: bold; border:none;">Mật khẩu khởi tạo:</td><td style="border:none; font-family: monospace; font-weight: bold; color: #dc2626; background: #fef2f2; padding: 4px 8px; border-radius: 6px; display: inline-block;">${password || '123456'}</td></tr>
-        <tr><td style="font-weight: bold; border:none;">Phòng ban:</td><td style="border:none;">${department || 'Chưa gán'}</td></tr>
-        <tr><td style="font-weight: bold; border:none;">Vai trò:</td><td style="border:none;"><span class="badge badge-blue">${roleDisplay}</span></td></tr>
+        <tr><td style="width: 35%; font-weight: bold; border:none;">Họ và tên:</td><td style="border:none; font-weight: 600;">${escape(userName)}</td></tr>
+        <tr><td style="font-weight: bold; border:none;">Tên đăng nhập (Email):</td><td style="border:none; font-family: monospace; font-weight: bold; color: #059669;">${escape(userEmail)}</td></tr>
+        <tr><td style="font-weight: bold; border:none;">Phòng ban:</td><td style="border:none;">${escape(department || 'Chưa gán')}</td></tr>
+        <tr><td style="font-weight: bold; border:none;">Vai trò:</td><td style="border:none;"><span class="badge badge-blue">${escape(roleDisplay)}</span></td></tr>
       </table>
     </div>
 
     <p style="font-size: 13px; color: #475569;">
-      🔒 <strong>Bảo mật tài khoản:</strong> Sau khi đăng nhập lần đầu, bạn có thể đổi lại mật khẩu cá nhân tại mục Hồ Sơ (góc phải giao diện).
+      🔒 <strong>Bảo mật tài khoản:</strong> Hãy mở liên kết trong vòng 48 giờ để tự đặt mật khẩu. Liên kết chỉ có hiệu lực một lần.
     </p>
   `;
   return wrapEmailHtml({
     title: 'Thông Tin Tài Khoản Nhân Sự Mới',
-    preheader: `Tài khoản đăng nhập hệ thống của ${userName}`,
+    preheader: `Tài khoản đăng nhập hệ thống của ${escape(userName)}`,
     contentHtml: content,
-    ctaText: 'Đăng Nhập Ngay Vào Hệ Thống',
-    ctaUrl: loginUrl || 'https://company-sheet.hieupham101097.workers.dev'
+    ctaText: 'Đặt mật khẩu và kích hoạt tài khoản',
+    ctaUrl: invitationUrl
   });
 }
 
@@ -1096,60 +1071,33 @@ function getSuperAdminPlanAnnouncementEmailHtml({
 app.post('/api/auth/login', async (c) => {
   try {
     const { email, password } = await c.req.json();
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password.trim()) {
       return c.json({ success: false, message: 'Vui lòng nhập email và mật khẩu' }, 400);
     }
-
     const cleanAccount = email.trim().toLowerCase();
     const cleanPassword = password.trim();
-
-    const user = await c.env.DB
-      .prepare('SELECT id, name, email, role, department, phone, avatar, status, company_id FROM users WHERE (lower(email) = ? OR lower(id) = ?) AND password = ?')
-      .bind(cleanAccount, cleanAccount, cleanPassword)
-      .first();
-
-    if (!user) {
+    const account = await c.env.DB.prepare(
+      'SELECT id, password, status FROM users WHERE lower(email) = ? OR lower(id) = ?'
+    ).bind(cleanAccount, cleanAccount).first();
+    if (!account || !(await verifyPassword(cleanPassword, account.password))) {
       return c.json({ success: false, message: 'Tên đăng nhập hoặc mật khẩu không chính xác' }, 401);
     }
-
-    if (user.status && user.status.toUpperCase() === 'LOCKED') {
-      return c.json({ success: false, message: 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Quản trị viên hệ thống.' }, 403);
+    if (cleanPassword === '123456' || (cleanPassword === 'omni-local-demo' && c.env.LOCAL_DEMO !== 'true')) {
+      return c.json({ success: false, message: 'Mật khẩu cũ cần được đặt lại. Vui lòng liên hệ quản trị viên.' }, 403);
     }
-
-    // Đảm bảo tuyệt đối: Tài khoản adminManager@gmail.com luôn là Quản Trị Nền Tảng Tối Cao (SUPER_ADMIN)
-    if (cleanAccount === 'adminmanager@gmail.com' || user.role === 'SUPER_ADMIN') {
-      user.role = 'SUPER_ADMIN';
-      user.company_id = 'SYSTEM';
-      user.company_name = 'Hệ Thống Quản Trị Nền Tảng (Master)';
-      // Tự động đồng bộ chuẩn hóa role trong bảng users nếu trước đó bị gán nhầm ADMIN
-      c.env.DB.prepare("UPDATE users SET role = 'SUPER_ADMIN', company_id = 'SYSTEM' WHERE lower(email) = ?")
-        .bind(cleanAccount)
-        .run()
-        .catch(() => {});
-    } else {
-      // Default company_id if missing for regular enterprise users
-      if (!user.company_id) {
-        user.company_id = 'comp_1';
-      }
-
-      const compTenant = await c.env.DB
-        .prepare('SELECT company_name, plan_code, license_status FROM company_tenants WHERE id = ?')
-        .bind(user.company_id)
-        .first()
-        .catch(() => null);
-      user.company_name = compTenant?.company_name || 'OMNI ASSETS';
-      user.plan_code = compTenant?.plan_code || 'TRIAL_2M';
-      user.license_status = compTenant?.license_status || 'ACTIVE';
+    if (account.status?.toUpperCase() !== 'ACTIVE') {
+      return c.json({ success: false, message: 'Tài khoản của bạn đã bị khóa.' }, 403);
     }
-
-    return c.json({
-      success: true,
-      message: 'Đăng nhập thành công',
-      data: {
-        user,
-        token: `jwt_${user.id}_${Date.now()}`
-      }
-    });
+    if (isLegacyPassword(account.password)) {
+      const hashedPassword = await hashPassword(cleanPassword);
+      await c.env.DB.prepare('UPDATE users SET password = ? WHERE id = ? AND password = ?')
+        .bind(hashedPassword, account.id, account.password).run();
+    }
+    const user = await c.env.DB.prepare(
+      'SELECT u.id, u.name, u.email, u.role, u.department, u.phone, u.avatar, u.status, u.company_id, t.company_name, t.plan_code, t.license_status FROM users u LEFT JOIN company_tenants t ON t.id = u.company_id WHERE u.id = ?'
+    ).bind(account.id).first();
+    await createSession(c, account.id);
+    return c.json({ success: true, message: 'Đăng nhập thành công', data: { user } });
   } catch (err) {
     return c.json({ success: false, message: err.message }, 500);
   }
@@ -1157,210 +1105,115 @@ app.post('/api/auth/login', async (c) => {
 
 // Gửi mã OTP xác thực đăng ký doanh nghiệp
 app.post('/api/auth/send-registration-otp', async (c) => {
-  try {
-    await c.env.DB.prepare(`
-      CREATE TABLE IF NOT EXISTS email_otps (
-        email TEXT PRIMARY KEY,
-        otp TEXT NOT NULL,
-        expires_at INTEGER NOT NULL,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )
-    `).run().catch(() => {});
-
-    const body = await c.req.json().catch(() => ({}));
-    const email = (body.admin_email || body.email || '').trim().toLowerCase();
-    const companyName = (body.company_name || 'Doanh Nghiệp').trim();
-
-    if (!email || !email.includes('@')) {
-      return c.json({ success: false, message: 'Vui lòng nhập địa chỉ email hợp lệ' }, 400);
-    }
-
-    // Kiểm tra xem email đã được đăng ký chưa
-    const existing = await c.env.DB.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first().catch(() => null);
-    if (existing) {
-      return c.json({ success: false, message: `Email "${email}" đã tồn tại trên hệ thống. Vui lòng đăng nhập hoặc dùng email khác.` }, 400);
-    }
-
-    // Sinh mã OTP ngẫu nhiên 6 chữ số
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = Date.now() + 5 * 60 * 1000; // 5 phút
-
-    await c.env.DB.prepare(`
-      INSERT INTO email_otps (email, otp, expires_at)
-      VALUES (?, ?, ?)
-      ON CONFLICT(email) DO UPDATE SET otp = excluded.otp, expires_at = excluded.expires_at, created_at = CURRENT_TIMESTAMP
-    `).bind(email, otp, expiresAt).run();
-
-    const otpHtml = getOtpEmailHtml({
-      companyName,
-      otp,
-      expiresInMinutes: 5
-    });
-
-    await sendEmail({
-      db: c.env.DB,
-      companyId: 'SYSTEM',
-      senderType: 'notifications',
-      replyTo: 'hieupham101097@gmail.com',
-      to: email,
-      subject: `[OMNI ASSETS] Mã OTP xác thực đăng ký: ${otp}`,
-      html: otpHtml
-    });
-
-    return c.json({
-      success: true,
-      message: `Đã gửi mã xác thực OTP 6 số đến email ${email}. Vui lòng kiểm tra hộp thư!`,
-      data: { email }
-    });
-  } catch (err) {
-    return c.json({ success: false, message: `Lỗi gửi mã OTP: ${err.message}` }, 500);
+  const body = await c.req.json().catch(() => ({}));
+  const email = typeof body.admin_email === 'string' ? body.admin_email.trim().toLowerCase() : '';
+  if (!validEmail(email)) return c.json({ success: false, message: 'Vui lòng nhập email hợp lệ.' }, 400);
+  const secret = registrationSecret(c, email);
+  if (!secret) return c.json({ success: false, message: 'Đăng ký qua email tạm thời chưa khả dụng.' }, 503);
+  const db = c.env.DB;
+  if (await db.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first()) {
+    return c.json({ success: true, message: 'Nếu email có thể đăng ký, bạn sẽ nhận được mã xác thực.' });
   }
+  const challenge = await issueCode(db, secret, email);
+  if (!challenge) return c.json({ success: false, message: 'Bạn đã yêu cầu mã gần đây. Vui lòng thử lại sau.' }, 429);
+  if (localEnrollment(c, email)) return c.json({ success: true, data: { testCode: challenge.code } });
+  try {
+    await sendEmail({
+      db, companyId: 'SYSTEM', senderType: 'notifications', to: email,
+      subject: '[OMNI ASSETS] Mã xác thực đăng ký',
+      html: getOtpEmailHtml({ companyName: 'OMNI ASSETS', otp: challenge.code, expiresInMinutes: 5 })
+    });
+  } catch {
+    return c.json({ success: false, message: 'Chưa gửi được mã xác thực. Vui lòng thử lại sau.' }, 503);
+  }
+  return c.json({ success: true, message: 'Nếu email có thể đăng ký, bạn sẽ nhận được mã xác thực.' });
 });
 
 // Đăng ký Doanh nghiệp Mới & Tạo User Quản Trị Viên (Tenant Isolation)
 app.post('/api/auth/register-company', async (c) => {
   try {
     const body = await c.req.json().catch(() => ({}));
-    const {
-      company_name,
-      tax_id,
-      industry,
-      company_address,
-      company_phone,
-      company_email,
-      admin_name,
-      admin_email,
-      admin_password,
-      admin_phone,
-      admin_title,
-      otp
-    } = body;
-
-    // Validate required fields
-    if (!company_name || !company_name.trim()) {
-      return c.json({ success: false, message: 'Vui lòng nhập tên doanh nghiệp' }, 400);
+    const cleaned = (value) => typeof value === 'string' ? value.trim() : '';
+    const name = cleaned(body.company_name);
+    const adminName = cleaned(body.admin_name);
+    const cleanEmail = cleaned(body.admin_email).toLowerCase();
+    const password = cleaned(body.admin_password);
+    const code = cleaned(body.otp);
+    const invalidCode = () => c.json({ success: false, message: 'Mã đã hết hạn, không đúng hoặc đã dùng. Vui lòng yêu cầu mã mới nếu cần.' }, 400);
+    if (!name || name.length > 200 || !adminName || adminName.length > 200 || !validEmail(cleanEmail) || password.length < 12 || password.length > 256) {
+      return c.json({ success: false, message: 'Kiểm tra tên, email và mật khẩu từ 12 đến 256 ký tự.' }, 400);
     }
-    if (!admin_name || !admin_name.trim()) {
-      return c.json({ success: false, message: 'Vui lòng nhập họ và tên Quản trị viên' }, 400);
-    }
-    if (!admin_email || !admin_email.trim()) {
-      return c.json({ success: false, message: 'Vui lòng nhập email quản trị' }, 400);
-    }
-    if (!admin_password || admin_password.trim().length < 6) {
-      return c.json({ success: false, message: 'Mật khẩu phải có tối thiểu 6 ký tự' }, 400);
+    const secret = registrationSecret(c, cleanEmail);
+    if (!secret) return c.json({ success: false, message: 'Đăng ký qua email tạm thời chưa khả dụng.' }, 503);
+    if (!/^[0-9]{6}$/.test(code)) return invalidCode();
+    const db = c.env.DB;
+    const verification = await verifyCode(db, secret, cleanEmail, code);
+    if (!verification?.is_correct) {
+      if (!verification || verification.attempts >= 5) return c.json({ success: false, message: 'Mã hết hạn hoặc đã hết lượt thử. Vui lòng yêu cầu mã mới.' }, 429);
+      return invalidCode();
     }
 
-    const cleanEmail = admin_email.trim().toLowerCase();
-
-    // Check if user email already exists
-    const existing = await c.env.DB
-      .prepare('SELECT id FROM users WHERE lower(email) = ?')
-      .bind(cleanEmail)
-      .first();
-
-    if (existing) {
-      return c.json({
-        success: false,
-        message: `Email "${cleanEmail}" đã được sử dụng. Vui lòng chọn email khác hoặc đăng nhập.`
-      }, 400);
-    }
-
-    // Verify OTP
-    const otpInput = (otp || '').trim();
-    if (!otpInput) {
-      return c.json({ success: false, message: 'Vui lòng nhập mã OTP xác thực đã được gửi về email của bạn.' }, 400);
-    }
-
-    const otpRecord = await c.env.DB.prepare('SELECT * FROM email_otps WHERE email = ?').bind(cleanEmail).first().catch(() => null);
-    if (!otpRecord) {
-      return c.json({ success: false, message: 'Chưa có yêu cầu gửi mã OTP cho email này hoặc mã đã hết hạn. Vui lòng bấm gửi lại mã.' }, 400);
-    }
-
-    if (Date.now() > otpRecord.expires_at) {
-      await c.env.DB.prepare('DELETE FROM email_otps WHERE email = ?').bind(cleanEmail).run().catch(() => {});
-      return c.json({ success: false, message: 'Mã OTP đã hết hạn (quá 5 phút). Vui lòng yêu cầu gửi mã mới.' }, 400);
-    }
-
-    if (otpRecord.otp !== otpInput) {
-      return c.json({ success: false, message: 'Mã OTP xác thực không chính xác. Vui lòng kiểm tra lại.' }, 400);
-    }
-
-    // OTP verified! Clean up OTP record
-    await c.env.DB.prepare('DELETE FROM email_otps WHERE email = ?').bind(cleanEmail).run().catch(() => {});
-
-    // Generate isolated Company Tenant
-    const companyId = `comp_${Date.now()}`;
-    const today = new Date().toISOString().slice(0, 10);
-    const d = new Date(today);
-    d.setMonth(d.getMonth() + 2);
-    const expireDate = d.toISOString().slice(0, 10);
-
-    await c.env.DB.prepare(`
-      INSERT INTO company_tenants (id, company_name, tax_id, admin_name, admin_email, admin_phone, plan_code, license_status, start_date, expire_date, revenue, notes, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 'TRIAL_2M', 'ACTIVE', ?, ?, 0, 'Tự đăng ký doanh nghiệp mới', datetime('now'))
-    `).bind(
-      companyId,
-      company_name.trim(),
-      tax_id ? tax_id.trim() : null,
-      admin_name.trim(),
-      cleanEmail,
-      admin_phone ? admin_phone.trim() : (company_phone ? company_phone.trim() : null),
-      today,
-      expireDate
-    ).run();
-
-    // Create Admin User for this isolated company
-    const adminId = `adm_${Date.now()}`;
-    const avatar = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(admin_name.trim())}`;
-    const departmentName = admin_title?.trim() || 'Ban Giám Đốc';
-
-    await c.env.DB.prepare(`
-      INSERT INTO users (id, name, email, password, role, department, phone, avatar, status, company_id)
-      VALUES (?, ?, ?, ?, 'ADMIN', ?, ?, ?, 'ACTIVE', ?)
-    `).bind(
-      adminId,
-      admin_name.trim(),
-      cleanEmail,
-      admin_password.trim(),
-      departmentName,
-      admin_phone ? admin_phone.trim() : (company_phone ? company_phone.trim() : ''),
-      avatar,
-      companyId
-    ).run();
-
-    const newUser = {
-      id: adminId,
-      name: admin_name.trim(),
-      email: cleanEmail,
-      role: 'ADMIN',
-      department: departmentName,
-      phone: admin_phone || '',
-      avatar,
-      status: 'ACTIVE',
-      company_id: companyId,
-      company_name: company_name.trim(),
-      plan_code: 'TRIAL_2M',
-      license_status: 'ACTIVE'
-    };
-
-    return c.json({
-      success: true,
-      message: `Đăng ký thành công doanh nghiệp ${company_name.trim()} và Quản trị viên ${admin_name.trim()}!`,
-      data: {
-        user: newUser,
-        token: `jwt_${adminId}_${Date.now()}`
-      }
-    });
+    const companyId = 'comp_' + crypto.randomUUID();
+    const adminId = 'adm_' + crypto.randomUUID();
+    const today = getTodayFinanceDate();
+    const expiry = new Date(today);
+    expiry.setUTCDate(expiry.getUTCDate() + 60);
+    const departmentName = cleaned(body.admin_title) || 'Ban Giám Đốc';
+    const phone = cleaned(body.admin_phone) || cleaned(body.company_phone);
+    const avatar = 'https://api.dicebear.com/7.x/avataaars/svg?seed=' + encodeURIComponent(adminName);
+    const hash = await hashPassword(password);
+    const [claimed] = await db.batch([
+      db.prepare(`UPDATE registration_challenges SET claim = ? WHERE email = ? AND digest = ?
+        AND claim IS NULL AND expires_at > ? AND NOT EXISTS (SELECT 1 FROM users WHERE lower(email) = ?)`)
+        .bind(companyId, cleanEmail, verification.digest, Date.now(), cleanEmail),
+      db.prepare(`INSERT INTO company_tenants
+        (id, company_name, tax_id, admin_name, admin_email, admin_phone, start_date, expire_date)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ? FROM registration_challenges WHERE email = ? AND claim = ?`)
+        .bind(companyId, name, cleaned(body.tax_id) || null, adminName, cleanEmail, phone, today, expiry.toISOString().slice(0, 10), cleanEmail, companyId),
+      db.prepare(`INSERT INTO users (id, name, email, password, role, department, phone, avatar, status, company_id)
+        SELECT ?, ?, ?, ?, 'ADMIN', ?, ?, ?, 'ACTIVE', ? FROM registration_challenges WHERE email = ? AND claim = ?`)
+        .bind(adminId, adminName, cleanEmail, hash, departmentName, phone, avatar, companyId, cleanEmail, companyId),
+      db.prepare('UPDATE registration_challenges SET expires_at = 0 WHERE email = ? AND claim = ?').bind(cleanEmail, companyId)
+    ]);
+    if (claimed.meta.changes !== 1) return invalidCode();
+    await createSession(c, adminId);
+    const user = { id: adminId, name: adminName, email: cleanEmail, role: 'ADMIN', department: departmentName,
+      phone, avatar, status: 'ACTIVE', company_id: companyId, company_name: name, plan_code: 'TRIAL_2M', license_status: 'ACTIVE' };
+    return c.json({ success: true, message: 'Đã đăng ký thành công doanh nghiệp.', data: { user } }, 201);
   } catch (err) {
     return c.json({ success: false, message: err.message || 'Lỗi khi đăng ký doanh nghiệp' }, 500);
   }
+});
+
+app.post('/api/auth/accept-invitation', async (c) => {
+  const { token, password } = await c.req.json().catch(() => ({}));
+  const invalid = () => c.json({ success: false, message: 'Liên kết đã hết hạn hoặc đã được sử dụng.' }, 400);
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return invalid();
+  if (typeof password !== 'string' || password.trim().length < 12 || password.trim().length > 256) {
+    return c.json({ success: false, message: 'Mật khẩu phải có từ 12 đến 256 ký tự.' }, 400);
+  }
+  const db = c.env.DB;
+  const digest = tokenHash(token);
+  const invitation = await db.prepare(`SELECT i.user_id FROM user_invitations i
+    JOIN users u ON u.id = i.user_id WHERE i.token_hash = ? AND i.expires_at > ? AND u.status = 'INVITED'`)
+    .bind(digest, Date.now()).first();
+  if (!invitation) return invalid();
+  const hash = await hashPassword(password.trim());
+  const [activated] = await db.batch([
+    db.prepare(`UPDATE users SET password = ?, status = 'ACTIVE' WHERE id = ? AND status = 'INVITED'
+      AND EXISTS (SELECT 1 FROM user_invitations WHERE user_id = ? AND token_hash = ? AND expires_at > ?)`)
+      .bind(hash, invitation.user_id, invitation.user_id, digest, Date.now()),
+    db.prepare('DELETE FROM user_invitations WHERE user_id = ? AND token_hash = ? AND changes() = 1').bind(invitation.user_id, digest)
+  ]);
+  if (activated.meta.changes !== 1) return invalid();
+  return c.json({ success: true, message: 'Đã thiết lập mật khẩu. Bạn có thể đăng nhập.' });
 });
 
 // Cập nhật thông tin cá nhân (Profile) & Đổi mật khẩu của người dùng hiện tại
 app.put('/api/auth/profile', async (c) => {
   try {
     const body = await c.req.json();
-    const userId = body.id || c.req.header('x-user-id');
+    const userId = c.get('user').id;
     if (!userId) {
       return c.json({ success: false, message: 'Thiếu định danh tài khoản người dùng' }, 400);
     }
@@ -1383,20 +1236,20 @@ app.put('/api/auth/profile', async (c) => {
       new_password
     } = body;
 
-    let updatedPassword = existingUser.password;
+    let updatedPassword = null;
 
     // Nếu người dùng muốn đổi mật khẩu
     if (new_password && new_password.trim()) {
       if (!current_password) {
         return c.json({ success: false, message: 'Vui lòng nhập mật khẩu hiện tại để xác thực đổi mật khẩu' }, 400);
       }
-      if (current_password.trim() !== existingUser.password) {
+      if (!(await verifyPassword(current_password.trim(), existingUser.password))) {
         return c.json({ success: false, message: 'Mật khẩu hiện tại không chính xác. Vui lòng kiểm tra lại!' }, 400);
       }
-      if (new_password.trim().length < 6) {
-        return c.json({ success: false, message: 'Mật khẩu mới phải có tối thiểu 6 ký tự' }, 400);
+      if (new_password.trim().length < 12 || new_password.trim().length > 256) {
+        return c.json({ success: false, message: 'Mật khẩu mới phải có từ 6 đến 256 ký tự' }, 400);
       }
-      updatedPassword = new_password.trim();
+      updatedPassword = await hashPassword(new_password.trim());
     }
 
     const newName = name !== undefined ? name.trim() : existingUser.name;
@@ -1404,13 +1257,13 @@ app.put('/api/auth/profile', async (c) => {
     const newAvatar = avatar !== undefined ? avatar.trim() : existingUser.avatar;
     const newDept = (department !== undefined && department.trim()) ? department.trim() : existingUser.department;
 
-    await c.env.DB.prepare(`
+    const updateProfile = c.env.DB.prepare(`
       UPDATE users
       SET name = ?,
           phone = ?,
           avatar = ?,
           department = ?,
-          password = ?
+          password = COALESCE(?, password)
       WHERE id = ?
     `).bind(
       newName,
@@ -1419,7 +1272,12 @@ app.put('/api/auth/profile', async (c) => {
       newDept,
       updatedPassword,
       userId
-    ).run();
+    );
+    if (updatedPassword) {
+      await c.env.DB.batch([updateProfile, revokeOtherSessions(c, userId)]);
+    } else {
+      await updateProfile.run();
+    }
 
     const updatedUser = {
       id: existingUser.id,
@@ -1429,7 +1287,9 @@ app.put('/api/auth/profile', async (c) => {
       department: newDept,
       phone: newPhone,
       avatar: newAvatar,
-      status: existingUser.status
+      status: existingUser.status,
+      company_id: c.get('user').company_id,
+      company_name: c.get('user').company_name
     };
 
     return c.json({
@@ -1445,7 +1305,7 @@ app.put('/api/auth/profile', async (c) => {
 // Lấy thông tin cá nhân và thống kê hoạt động của User
 app.get('/api/auth/profile', async (c) => {
   try {
-    const userId = c.req.query('id') || c.req.header('x-user-id');
+    const userId = c.get('user').id;
     if (!userId) {
       return c.json({ success: false, message: 'Thiếu định danh tài khoản' }, 400);
     }
@@ -1487,7 +1347,11 @@ app.get('/api/reports/dashboard-summary', async (c) => {
   try {
     const today = getTodayFinanceDate();
     const targetYear = resolveFinanceYear(c.req.query('year'));
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
+    const can = await permissionsFor(c);
+    const canReadFinance = can('finance_view');
+    const canReadContracts = can('contracts_view');
+    const canReadAssets = can('assets_view');
 
     let assetsQuery = 'SELECT status, price FROM assets WHERE company_id = ?';
     let finQuery = 'SELECT type, amount, date FROM finance WHERE company_id = ?';
@@ -1506,16 +1370,14 @@ app.get('/api/reports/dashboard-summary', async (c) => {
     }
 
     // Assets count
-    const assetsRes = await c.env.DB.prepare(assetsQuery).bind(...params).all();
-    const assets = assetsRes.results || [];
+    const assets = canReadAssets ? (await c.env.DB.prepare(assetsQuery).bind(...params).all()).results : [];
     const totalAssets = assets.length;
     const inUseAssets = assets.filter((a) => a.status === 'IN_USE').length;
     const maintenanceAssets = assets.filter((a) => a.status === 'MAINTENANCE').length;
     const totalAssetValue = assets.reduce((sum, a) => sum + (Number(a.price) || 0), 0);
 
     // Finance count (scoped to targetYear, while also providing all-time totals)
-    const finRes = await c.env.DB.prepare(finQuery).bind(...params).all();
-    const finance = finRes.results || [];
+    const finance = canReadFinance ? (await c.env.DB.prepare(finQuery).bind(...params).all()).results : [];
     const yearSummary = summarizeFinanceForYear(finance, targetYear);
     const allTimeRevenue = finance
       .filter((f) => f.type === 'REVENUE')
@@ -1538,8 +1400,7 @@ app.get('/api/reports/dashboard-summary', async (c) => {
     });
 
     // Contracts
-    const contractsRes = await c.env.DB.prepare(contractsQuery).bind(...params).all();
-    const contracts = contractsRes.results || [];
+    const contracts = canReadContracts ? (await c.env.DB.prepare(contractsQuery).bind(...params).all()).results : [];
     const activeContracts = contracts.filter((ct) => ct.status === 'ACTIVE');
     const expiringContracts = activeContracts.filter((ct) => {
       if (!ct.end_date) return false;
@@ -1554,7 +1415,7 @@ app.get('/api/reports/dashboard-summary', async (c) => {
     const urgentReminders = [];
 
     // Tự động gửi thông báo cấp Key bản quyền vào quả chuông của doanh nghiệp
-    if (companyId && companyId !== 'ALL' && companyId !== 'SYSTEM') {
+    if (c.get('user').role === 'ADMIN' && companyId && companyId !== 'ALL' && companyId !== 'SYSTEM') {
       try {
         const pendingKeys = await c.env.DB
           .prepare("SELECT * FROM license_keys WHERE company_id = ? AND status = 'ACTIVE'")
@@ -1613,21 +1474,18 @@ app.get('/api/reports/dashboard-summary', async (c) => {
       success: true,
       data: {
         stats: {
-          totalAssets,
-          inUseAssets,
-          maintenanceAssets,
-          totalAssetValue,
+          canReadAssets,
+          canReadContracts,
+          canReadFinance,
+          ...(canReadAssets ? { totalAssets, inUseAssets, maintenanceAssets, totalAssetValue } : {}),
           pendingTasksCount: pendingTasks.length,
           overdueTasksCount: overdueTasks.length,
           upcomingTasksCount: upcomingTasks.length,
-          totalRevenue,
-          totalExpense,
-          netProfit,
-          financeYear: targetYear,
-          allTimeRevenue,
-          allTimeExpense,
-          allTimeNetProfit: allTimeRevenue - allTimeExpense,
-          activeContractsCount: activeContracts.length,
+          ...(canReadFinance ? {
+            totalRevenue, totalExpense, netProfit, financeYear: targetYear,
+            allTimeRevenue, allTimeExpense, allTimeNetProfit: allTimeRevenue - allTimeExpense
+          } : {}),
+          ...(canReadContracts ? { activeContractsCount: activeContracts.length } : {}),
           totalUsersCount: usersCount
         },
         urgentReminders,
@@ -1646,13 +1504,13 @@ app.get('/api/reports/dashboard-summary', async (c) => {
 // ========================
 app.get('/api/assets', async (c) => {
   try {
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     let query = `
       SELECT a.*, 
              u.name as assigned_user_name, 
              u.department as assigned_user_department
       FROM assets a
-      LEFT JOIN users u ON a.assigned_to_user_id = u.id
+      LEFT JOIN users u ON a.assigned_to_user_id = u.id AND a.company_id = u.company_id
       WHERE a.company_id = ?
       ORDER BY a.created_at DESC
     `;
@@ -1664,7 +1522,7 @@ app.get('/api/assets', async (c) => {
                u.name as assigned_user_name, 
                u.department as assigned_user_department
         FROM assets a
-        LEFT JOIN users u ON a.assigned_to_user_id = u.id
+        LEFT JOIN users u ON a.assigned_to_user_id = u.id AND a.company_id = u.company_id
         ORDER BY a.created_at DESC
       `;
       params = [];
@@ -1679,7 +1537,7 @@ app.get('/api/assets', async (c) => {
 
 app.post('/api/assets', async (c) => {
   try {
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const license = await getLicenseStatus(c.env.DB, companyId);
     if (!license.isPaid) {
       const maxAllowed = license.limits?.maxAssets || 20;
@@ -1726,7 +1584,7 @@ app.post('/api/assets', async (c) => {
 app.put('/api/assets/:id', async (c) => {
   try {
     const id = c.req.param('id');
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     const body = await c.req.json();
 
     let sql = `
@@ -1754,7 +1612,7 @@ app.put('/api/assets/:id', async (c) => {
     ];
 
     if (!isSuperAdmin || companyId !== 'ALL') {
-      sql += ' AND (company_id = ? OR company_id IS NULL)';
+      sql += ' AND company_id = ?';
       params.push(companyId);
     }
 
@@ -1769,12 +1627,12 @@ app.put('/api/assets/:id', async (c) => {
 app.delete('/api/assets/:id', async (c) => {
   try {
     const id = c.req.param('id');
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     let sql = 'DELETE FROM assets WHERE id = ?';
     let params = [id];
 
     if (!isSuperAdmin || companyId !== 'ALL') {
-      sql += ' AND (company_id = ? OR company_id IS NULL)';
+      sql += ' AND company_id = ?';
       params.push(companyId);
     }
 
@@ -1790,7 +1648,7 @@ app.delete('/api/assets/:id', async (c) => {
 // ========================
 app.get('/api/finance', async (c) => {
   try {
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     let sql = 'SELECT * FROM finance WHERE company_id = ? ORDER BY date DESC, created_at DESC';
     let params = [companyId];
     if (isSuperAdmin && companyId === 'ALL') {
@@ -1807,7 +1665,7 @@ app.get('/api/finance', async (c) => {
 
 app.get('/api/finance/monthly-summary', async (c) => {
   try {
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
 
     let sql = 'SELECT * FROM finance WHERE company_id = ?';
     let params = [companyId];
@@ -1855,7 +1713,6 @@ app.get('/api/finance/monthly-summary', async (c) => {
         totalRevenue,
         totalExpense,
         netProfit: totalRevenue - totalExpense,
-        growthRate: totalRevenue > 0 ? '+18.4%' : '0%'
       }
     });
   } catch (err) {
@@ -1865,8 +1722,8 @@ app.get('/api/finance/monthly-summary', async (c) => {
 
 app.post('/api/finance', async (c) => {
   try {
-    const { companyId } = await getTenantContext(c);
-    const license = await getLicenseStatus(c.env.DB);
+    const { companyId } = getTenantContext(c);
+    const license = await getLicenseStatus(c.env.DB, companyId);
     if (license.isDemo) {
       const count = (await c.env.DB.prepare('SELECT count(*) as count FROM finance WHERE company_id = ?').bind(companyId).first())?.count || 0;
       if (count >= 5) {
@@ -1905,11 +1762,11 @@ app.post('/api/finance', async (c) => {
 app.delete('/api/finance/:id', async (c) => {
   try {
     const id = c.req.param('id');
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     let sql = 'DELETE FROM finance WHERE id = ?';
     let params = [id];
     if (!isSuperAdmin || companyId !== 'ALL') {
-      sql += ' AND (company_id = ? OR company_id IS NULL)';
+      sql += ' AND company_id = ?';
       params.push(companyId);
     }
     await c.env.DB.prepare(sql).bind(...params).run();
@@ -1925,12 +1782,12 @@ app.delete('/api/finance/:id', async (c) => {
 app.get('/api/tasks', async (c) => {
   try {
     const today = getTodayFinanceDate();
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
 
     let query = `
       SELECT t.*, u.name as assigned_user_name, u.avatar as assigned_user_avatar, u.department as assigned_user_department
       FROM tasks t
-      LEFT JOIN users u ON t.assigned_to_user_id = u.id
+      LEFT JOIN users u ON t.assigned_to_user_id = u.id AND t.company_id = u.company_id
       WHERE t.company_id = ?
       ORDER BY t.due_date ASC
     `;
@@ -1939,7 +1796,7 @@ app.get('/api/tasks', async (c) => {
       query = `
         SELECT t.*, u.name as assigned_user_name, u.avatar as assigned_user_avatar, u.department as assigned_user_department
         FROM tasks t
-        LEFT JOIN users u ON t.assigned_to_user_id = u.id
+        LEFT JOIN users u ON t.assigned_to_user_id = u.id AND t.company_id = u.company_id
         ORDER BY t.due_date ASC
       `;
       params = [];
@@ -1969,7 +1826,7 @@ app.get('/api/tasks', async (c) => {
 
 app.post('/api/tasks', async (c) => {
   try {
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const body = await c.req.json();
     const id = `tsk_${Date.now()}`;
     await c.env.DB.prepare(`
@@ -1995,7 +1852,7 @@ app.post('/api/tasks', async (c) => {
 app.put('/api/tasks/:id', async (c) => {
   try {
     const id = c.req.param('id');
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     const body = await c.req.json();
 
     let sql = `
@@ -2012,7 +1869,7 @@ app.put('/api/tasks/:id', async (c) => {
       id
     ];
     if (!isSuperAdmin || companyId !== 'ALL') {
-      sql += ' AND (company_id = ? OR company_id IS NULL)';
+      sql += ' AND company_id = ?';
       params.push(companyId);
     }
 
@@ -2027,11 +1884,11 @@ app.put('/api/tasks/:id', async (c) => {
 app.delete('/api/tasks/:id', async (c) => {
   try {
     const id = c.req.param('id');
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     let sql = 'DELETE FROM tasks WHERE id = ?';
     let params = [id];
     if (!isSuperAdmin || companyId !== 'ALL') {
-      sql += ' AND (company_id = ? OR company_id IS NULL)';
+      sql += ' AND company_id = ?';
       params.push(companyId);
     }
     await c.env.DB.prepare(sql).bind(...params).run();
@@ -2058,7 +1915,7 @@ async function initContractColumns(db) {
 app.get('/api/contracts', async (c) => {
   try {
     await initContractColumns(c.env.DB);
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     let sql = 'SELECT * FROM contracts WHERE company_id = ? ORDER BY start_date DESC';
     let params = [companyId];
     if (isSuperAdmin && companyId === 'ALL') {
@@ -2076,7 +1933,7 @@ app.get('/api/contracts', async (c) => {
 app.post('/api/contracts', async (c) => {
   try {
     await initContractColumns(c.env.DB);
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const license = await getLicenseStatus(c.env.DB, companyId);
     if (!license.isPaid) {
       const maxAllowed = license.limits?.maxContracts || 5;
@@ -2128,13 +1985,13 @@ app.put('/api/contracts/:id', async (c) => {
   try {
     await initContractColumns(c.env.DB);
     const id = c.req.param('id');
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     const body = await c.req.json();
 
     let checkSql = 'SELECT * FROM contracts WHERE id = ?';
     let checkParams = [id];
     if (!isSuperAdmin || companyId !== 'ALL') {
-      checkSql += ' AND (company_id = ? OR company_id IS NULL)';
+      checkSql += ' AND company_id = ?';
       checkParams.push(companyId);
     }
 
@@ -2180,13 +2037,13 @@ app.post('/api/contracts/:id/appendices', async (c) => {
   try {
     await initContractColumns(c.env.DB);
     const id = c.req.param('id');
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     const body = await c.req.json();
 
     let checkSql = 'SELECT * FROM contracts WHERE id = ?';
     let checkParams = [id];
     if (!isSuperAdmin || companyId !== 'ALL') {
-      checkSql += ' AND (company_id = ? OR company_id IS NULL)';
+      checkSql += ' AND company_id = ?';
       checkParams.push(companyId);
     }
 
@@ -2229,14 +2086,14 @@ app.post('/api/contracts/:id/appendices', async (c) => {
 
 app.get('/api/contracts/handover/list', async (c) => {
   try {
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     let query = `
       SELECT h.*, 
              a.name as asset_name, a.code as asset_code,
              u.name as user_name, u.department as user_department
       FROM handover_protocols h
-      LEFT JOIN assets a ON h.asset_id = a.id
-      LEFT JOIN users u ON h.user_id = u.id
+      LEFT JOIN assets a ON h.asset_id = a.id AND h.company_id = a.company_id
+      LEFT JOIN users u ON h.user_id = u.id AND h.company_id = u.company_id
       WHERE h.company_id = ?
       ORDER BY h.handover_date DESC
     `;
@@ -2247,8 +2104,8 @@ app.get('/api/contracts/handover/list', async (c) => {
                a.name as asset_name, a.code as asset_code,
                u.name as user_name, u.department as user_department
         FROM handover_protocols h
-        LEFT JOIN assets a ON h.asset_id = a.id
-        LEFT JOIN users u ON h.user_id = u.id
+        LEFT JOIN assets a ON h.asset_id = a.id AND h.company_id = a.company_id
+        LEFT JOIN users u ON h.user_id = u.id AND h.company_id = u.company_id
         ORDER BY h.handover_date DESC
       `;
       params = [];
@@ -2263,7 +2120,7 @@ app.get('/api/contracts/handover/list', async (c) => {
 
 app.post('/api/contracts/handover/create', async (c) => {
   try {
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const license = await getLicenseStatus(c.env.DB, companyId);
     if (!license.isPaid) {
       const maxAllowed = license.limits?.maxHandovers || 5;
@@ -2280,6 +2137,9 @@ app.post('/api/contracts/handover/create', async (c) => {
     }
 
     const body = await c.req.json();
+    const asset = await c.env.DB.prepare('SELECT id FROM assets WHERE id = ? AND company_id = ?').bind(body.asset_id ?? null, companyId).first();
+    const recipient = await c.env.DB.prepare('SELECT id FROM users WHERE id = ? AND company_id = ?').bind(body.user_id ?? null, companyId).first();
+    if (!asset || !recipient) return c.json({ success: false, message: 'Tài sản hoặc nhân sự không thuộc doanh nghiệp.' }, 400);
     const id = `bb_${Date.now()}`;
     const code = body.code || `BBBG-${getCurrentFinanceYear()}-${Math.floor(100 + Math.random() * 900)}`;
 
@@ -2301,9 +2161,9 @@ app.post('/api/contracts/handover/create', async (c) => {
 
     // Cập nhật trạng thái và người nắm giữ tài sản
     if (body.type === 'RETURN') {
-      await c.env.DB.prepare('UPDATE assets SET assigned_to_user_id = NULL, status = "AVAILABLE" WHERE id = ?').bind(body.asset_id).run();
+      await c.env.DB.prepare('UPDATE assets SET assigned_to_user_id = NULL, status = "AVAILABLE" WHERE id = ? AND company_id = ?').bind(body.asset_id, companyId).run();
     } else {
-      await c.env.DB.prepare('UPDATE assets SET assigned_to_user_id = ?, status = "IN_USE" WHERE id = ?').bind(body.user_id, body.asset_id).run();
+      await c.env.DB.prepare('UPDATE assets SET assigned_to_user_id = ?, status = "IN_USE" WHERE id = ? AND company_id = ?').bind(body.user_id, body.asset_id, companyId).run();
     }
 
     return c.json({ success: true, message: 'Đã lập biên bản' });
@@ -2337,9 +2197,9 @@ async function initAiTemplateTable(db) {
 app.get('/api/contracts/ai/templates', async (c) => {
   try {
     await initAiTemplateTable(c.env.DB);
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
 
-    let sql = 'SELECT * FROM ai_contract_templates WHERE company_id = ? OR company_id IS NULL ORDER BY created_at DESC';
+    let sql = 'SELECT * FROM ai_contract_templates WHERE company_id = ? ORDER BY created_at DESC';
     let params = [companyId];
     if (isSuperAdmin && companyId === 'ALL') {
       sql = 'SELECT * FROM ai_contract_templates ORDER BY created_at DESC';
@@ -2447,7 +2307,7 @@ NỘI DUNG BÀN GIAO:
 app.post('/api/contracts/ai/templates', async (c) => {
   try {
     await initAiTemplateTable(c.env.DB);
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const body = await c.req.json();
     const id = body.id || `tpl_${Date.now()}`;
     const schemaStr = typeof body.structure_schema === 'object' ? JSON.stringify(body.structure_schema) : (body.structure_schema || '{}');
@@ -2476,7 +2336,7 @@ app.post('/api/contracts/ai/templates', async (c) => {
 app.delete('/api/contracts/ai/templates/:id', async (c) => {
   try {
     const id = c.req.param('id');
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     let sql = 'DELETE FROM ai_contract_templates WHERE id = ?';
     let params = [id];
     if (!isSuperAdmin || companyId !== 'ALL') {
@@ -2573,7 +2433,7 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm markdown \
 
     // Nếu server xử lý thành công thì lưu ngay vào DB
     if (learnedData) {
-      const { companyId } = await getTenantContext(c);
+      const { companyId } = getTenantContext(c);
       const id = `tpl_${Date.now()}`;
       await c.env.DB.prepare(`
         INSERT INTO ai_contract_templates (id, title, type, category_name, summary, structure_schema, sample_content, company_id)
@@ -2621,7 +2481,7 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm markdown \
 // AI Xây dựng / Soạn thảo hợp đồng mới dựa trên mẫu đã học và yêu cầu khách hàng
 app.post('/api/contracts/ai/generate', async (c) => {
   try {
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const body = await c.req.json();
     const {
       templateId,
@@ -2637,10 +2497,10 @@ app.post('/api/contracts/ai/generate', async (c) => {
     // Lấy thông tin mẫu đã học từ DB thuộc tenant này hoặc mẫu chuẩn hệ thống
     let template = null;
     if (templateId) {
-      template = await c.env.DB.prepare('SELECT * FROM ai_contract_templates WHERE id = ? AND (company_id = ? OR company_id IS NULL)').bind(templateId, companyId).first();
+      template = await c.env.DB.prepare('SELECT * FROM ai_contract_templates WHERE id = ? AND company_id = ?').bind(templateId, companyId).first();
     }
     if (!template) {
-      template = await c.env.DB.prepare('SELECT * FROM ai_contract_templates WHERE (company_id = ? OR company_id IS NULL) ORDER BY created_at DESC LIMIT 1').bind(companyId).first();
+      template = await c.env.DB.prepare('SELECT * FROM ai_contract_templates WHERE company_id = ? ORDER BY created_at DESC LIMIT 1').bind(companyId).first();
     }
 
     let geminiApiKey = c.env?.GEMINI_API_KEY || '';
@@ -2755,26 +2615,29 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm markdown \
 // ========================
 app.get('/api/attendance', async (c) => {
   try {
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin, userId } = getTenantContext(c);
+    const viewAll = (await permissionsFor(c))('attendance_view_all');
     let query = `
       SELECT att.*, u.name as user_name, u.role as user_role, u.department as user_department
       FROM attendance att
-      LEFT JOIN users u ON att.user_id = u.id
+      LEFT JOIN users u ON att.user_id = u.id AND att.company_id = u.company_id
       WHERE att.company_id = ?
-      ORDER BY att.date DESC, att.check_in DESC
     `;
     let params = [companyId];
+    if (!viewAll) {
+      query += ' AND att.user_id = ?';
+      params.push(userId);
+    }
     if (isSuperAdmin && companyId === 'ALL') {
       query = `
         SELECT att.*, u.name as user_name, u.role as user_role, u.department as user_department
         FROM attendance att
         LEFT JOIN users u ON att.user_id = u.id
-        ORDER BY att.date DESC, att.check_in DESC
       `;
       params = [];
     }
 
-    const res = await c.env.DB.prepare(query).bind(...params).all();
+    const res = await c.env.DB.prepare(`${query} ORDER BY att.date DESC, att.check_in DESC`).bind(...params).all();
     return c.json({ success: true, data: res.results || [] });
   } catch (err) {
     return c.json({ success: false, message: err.message }, 500);
@@ -2784,7 +2647,8 @@ app.get('/api/attendance', async (c) => {
 app.post('/api/attendance/check', async (c) => {
   try {
     const body = await c.req.json().catch(() => ({}));
-    const { user_id, action, notes } = body;
+    const { action, notes } = body;
+    const user_id = c.get('user').id;
     if (!user_id) {
       return c.json({ success: false, message: 'Mã nhân viên là bắt buộc' }, 400);
     }
@@ -2920,7 +2784,7 @@ app.post('/api/attendance/check', async (c) => {
 app.put('/api/attendance/:id', async (c) => {
   try {
     const id = c.req.param('id');
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     const body = await c.req.json().catch(() => ({}));
     let { check_in, check_out, total_hours, notes, status } = body;
 
@@ -2981,12 +2845,20 @@ app.put('/api/attendance/:id', async (c) => {
 app.get('/api/attendance/summary', async (c) => {
   try {
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin, userId } = getTenantContext(c);
+    const viewAll = (await permissionsFor(c))('attendance_view_all');
 
     let usersQuery = 'SELECT count(*) as count FROM users WHERE company_id = ?';
     let attQuery = 'SELECT * FROM attendance WHERE date = ? AND company_id = ?';
     let userParams = [companyId];
     let attParams = [today, companyId];
+
+    if (!viewAll) {
+      usersQuery += ' AND id = ?';
+      attQuery += ' AND user_id = ?';
+      userParams.push(userId);
+      attParams.push(userId);
+    }
 
     if (isSuperAdmin && companyId === 'ALL') {
       usersQuery = 'SELECT count(*) as count FROM users';
@@ -3023,15 +2895,19 @@ app.get('/api/attendance/summary', async (c) => {
 // ========================
 app.get('/api/users', async (c) => {
   try {
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     let res;
     if (isSuperAdmin && companyId === 'ALL') {
       res = await c.env.DB
         .prepare('SELECT id, name, email, role, department, phone, avatar, status, company_id, created_at FROM users ORDER BY created_at DESC')
         .all();
     } else {
+      const directoryOnly = !(await permissionsFor(c))('users_view');
+      const fields = directoryOnly
+        ? 'id, name, department, avatar, status'
+        : 'id, name, email, role, department, phone, avatar, status, company_id, created_at';
       res = await c.env.DB
-        .prepare('SELECT id, name, email, role, department, phone, avatar, status, company_id, created_at FROM users WHERE company_id = ? ORDER BY created_at DESC')
+        .prepare(`SELECT ${fields} FROM users WHERE company_id = ? ORDER BY created_at DESC`)
         .bind(companyId)
         .all();
     }
@@ -3041,14 +2917,44 @@ app.get('/api/users', async (c) => {
   }
 });
 
+function prepareInvitation(c, userId) {
+  const token = randomToken();
+  const url = new URL('/kich-hoat', c.req.url);
+  url.hash = new URLSearchParams({ token }).toString();
+  const statement = c.env.DB.prepare(`INSERT INTO user_invitations (user_id, token_hash, expires_at)
+    SELECT id, ?, ? FROM users WHERE id = ? AND status = 'INVITED'
+    ON CONFLICT(user_id) DO UPDATE SET token_hash = excluded.token_hash, expires_at = excluded.expires_at`)
+    .bind(tokenHash(token), Date.now() + invitationLifetime, userId);
+  return { url: url.toString(), statement };
+}
+
+async function deliverInvitation(c, companyId, user, invitationUrl) {
+  const db = c.env.DB;
+  if (localEnrollment(c, user.email)) return false;
+  try {
+    const mailConfig = await getEmailConfig(db, companyId);
+    if (!mailConfig.notifyNewUser) return false;
+    const company = await db.prepare('SELECT company_name FROM company_tenants WHERE id = ?').bind(companyId).first();
+    const companyName = company?.company_name || 'OMNI ASSETS';
+    await sendEmail({
+      db, companyId, senderType: 'tasks', to: user.email, subject: '[OMNI ASSETS] Kích hoạt tài khoản',
+      html: getWelcomeUserEmailHtml({ companyName, userName: user.name, userEmail: user.email,
+        role: user.role, department: user.department, invitationUrl })
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 app.post('/api/users', async (c) => {
   try {
-    const role = c.req.header('x-user-role') || 'STAFF';
+    const role = c.get('user').role;
     if (role !== 'ADMIN') {
       return c.json({ success: false, message: 'Chỉ Quản trị viên (ADMIN) mới có quyền thêm nhân sự' }, 403);
     }
 
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
 
     const license = await getLicenseStatus(c.env.DB, companyId);
     if (!license.isPaid) {
@@ -3065,72 +2971,71 @@ app.post('/api/users', async (c) => {
       }
     }
 
-    const body = await c.req.json();
-    const id = `usr_${Date.now()}`;
-    await c.env.DB.prepare(`
-      INSERT INTO users (id, name, email, password, role, department, phone, avatar, status, company_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)
-    `).bind(
-      id,
-      body.name,
-      body.email,
-      body.password || '123456',
-      body.role || 'STAFF',
-      body.department || 'Phòng Kế Hoạch',
-      body.phone || '',
-      body.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(body.name)}`,
-      companyId
-    ).run();
-
-    // Tự động gửi email cấp tài khoản và mật khẩu khởi tạo nếu nhân sự có email
-    if (body.email && body.email.includes('@')) {
-      try {
-        const mailConfig = await getEmailConfig(c.env.DB, companyId);
-        if (mailConfig.notifyNewUser) {
-          const comp = await c.env.DB.prepare('SELECT company_name FROM company_tenants WHERE id = ?').bind(companyId).first().catch(() => null);
-          const companyName = comp?.company_name || mailConfig.companyName || 'OMNI ASSETS & LOGISTICS';
-          const welcomeHtml = getWelcomeUserEmailHtml({
-            companyName,
-            userName: body.name || 'Nhân sự mới',
-            userEmail: body.email,
-            password: body.password || '123456',
-            role: body.role || 'STAFF',
-            department: body.department || 'Phòng Kế Hoạch',
-            loginUrl: 'https://company-sheet.hieupham101097.workers.dev'
-          });
-          const mailPromise = sendEmail({
-            db: c.env.DB,
-            companyId,
-            senderType: 'tasks',
-            to: body.email,
-            subject: `[${companyName}] Thông tin tài khoản đăng nhập của bạn`,
-            html: welcomeHtml
-          }).catch(e => console.error('[Welcome Email Error]', e.message));
-
-          if (c.executionCtx?.waitUntil) {
-            c.executionCtx.waitUntil(mailPromise);
-          }
-        }
-      } catch (mErr) {
-        console.error('[Welcome Mail Trigger Error]', mErr.message);
-      }
+    const body = await c.req.json().catch(() => ({}));
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const newRole = body.role || 'STAFF';
+    if (!name || name.length > 200 || !validEmail(email) || !['ADMIN', 'MANAGER', 'STAFF'].includes(newRole)) {
+      return c.json({ success: false, message: 'Kiểm tra họ tên, email và vai trò.' }, 400);
     }
-
-    return c.json({ success: true, message: 'Đã thêm nhân sự' });
+    const db = c.env.DB;
+    if (await db.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first()) {
+      return c.json({ success: false, message: 'Email này đã được sử dụng.' }, 409);
+    }
+    const id = 'usr_' + crypto.randomUUID();
+    const department = typeof body.department === 'string' ? body.department : '';
+    const invitation = prepareInvitation(c, id);
+    await db.batch([
+      db.prepare(`INSERT INTO users (id, name, email, password, role, department, phone, avatar, status, company_id)
+        VALUES (?, ?, ?, '', ?, ?, ?, ?, 'INVITED', ?)`).bind(id, name, email, newRole, department,
+        typeof body.phone === 'string' ? body.phone : '', 'https://api.dicebear.com/7.x/avataaars/svg?seed=' + encodeURIComponent(name), companyId),
+      invitation.statement
+    ]);
+    const sent = await deliverInvitation(c, companyId, { name, email, role: newRole, department }, invitation.url);
+    return c.json({ success: true, data: { invitationUrl: invitation.url, sent } }, 201);
   } catch (err) {
     return c.json({ success: false, message: err.message }, 500);
   }
 });
 
+app.post('/api/users/:id/resend-invitation', async (c) => {
+  const { companyId, role } = getTenantContext(c);
+  if (role !== 'ADMIN') return c.json({ success: false, message: 'Chỉ quản trị viên được cấp lại lời mời.' }, 403);
+  const user = await c.env.DB.prepare(`SELECT id, name, email, role, department FROM users
+    WHERE id = ? AND company_id = ? AND status = 'INVITED'`).bind(c.req.param('id'), companyId).first();
+  if (!user) return c.json({ success: false, message: 'Tài khoản không còn chờ kích hoạt.' }, 404);
+  const invitation = prepareInvitation(c, user.id);
+  if ((await invitation.statement.run()).meta.changes !== 1) {
+    return c.json({ success: false, message: 'Tài khoản không còn chờ kích hoạt.' }, 409);
+  }
+  const sent = await deliverInvitation(c, companyId, user, invitation.url);
+  return c.json({ success: true, data: { invitationUrl: invitation.url, sent } });
+});
+
 app.put('/api/users/:id', async (c) => {
   try {
     const id = c.req.param('id');
-    const role = c.req.header('x-user-role') || 'STAFF';
+    const role = c.get('user').role;
     if (role !== 'ADMIN') {
       return c.json({ success: false, message: 'Chỉ Quản trị viên (ADMIN) mới có quyền chỉnh sửa nhân sự' }, 403);
     }
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     const body = await c.req.json();
+    const db = c.env.DB;
+    const target = await db.prepare('SELECT email, status FROM users WHERE id = ? AND company_id = ?')
+      .bind(id, companyId).first();
+    if (!target) return c.json({ success: false, message: 'Không tìm thấy nhân sự.' }, 404);
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : null;
+    if (body.email !== undefined && !validEmail(email)) {
+      return c.json({ success: false, message: 'Email không hợp lệ.' }, 400);
+    }
+    if (body.status !== undefined && (!['ACTIVE', 'LOCKED'].includes(body.status) || target.status === 'INVITED')) {
+      return c.json({ success: false, message: 'Trạng thái tài khoản không hợp lệ.' }, 400);
+    }
+
+    if (body.role !== undefined && !['ADMIN', 'MANAGER', 'STAFF'].includes(body.role)) {
+      return c.json({ success: false, message: 'Vai trò không hợp lệ.' }, 400);
+    }
 
     let sql = `
       UPDATE users
@@ -3144,7 +3049,7 @@ app.put('/api/users/:id', async (c) => {
     `;
     let params = [
       body.name !== undefined ? body.name : null,
-      body.email !== undefined ? body.email : null,
+      email,
       body.department !== undefined ? body.department : null,
       body.role !== undefined ? body.role : null,
       body.phone !== undefined ? body.phone : null,
@@ -3152,11 +3057,18 @@ app.put('/api/users/:id', async (c) => {
       id
     ];
     if (!isSuperAdmin || companyId !== 'ALL') {
-      sql += ' AND (company_id = ? OR company_id IS NULL)';
-      params.push(companyId);
+      sql += ` AND company_id = ? AND email = ? AND (status <> 'INVITED' OR ? IS NULL)`;
+      params.push(companyId, target.email, body.status ?? null);
     }
 
-    await c.env.DB.prepare(sql).bind(...params).run();
+    const update = db.prepare(sql).bind(...params);
+    const changedEmail = email && email !== target.email.toLowerCase();
+    const [result] = changedEmail ? await db.batch([
+      update,
+      db.prepare('DELETE FROM user_invitations WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)').bind(id, id, email),
+      db.prepare("DELETE FROM auth_sessions WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)").bind(id, id, email)
+    ]) : [await update.run()];
+    if (result.meta.changes !== 1) return c.json({ success: false, message: 'Tài khoản đã thay đổi. Vui lòng tải lại.' }, 409);
 
     return c.json({ success: true, message: 'Đã cập nhật thông tin nhân sự và phòng ban' });
   } catch (err) {
@@ -3167,7 +3079,7 @@ app.put('/api/users/:id', async (c) => {
 app.delete('/api/users/:id', async (c) => {
   try {
     const id = c.req.param('id');
-    const role = c.req.header('x-user-role') || 'STAFF';
+    const role = c.get('user').role;
     if (role !== 'ADMIN') {
       return c.json({ success: false, message: 'Chỉ Quản trị viên (ADMIN) mới có quyền xóa nhân sự' }, 403);
     }
@@ -3175,11 +3087,11 @@ app.delete('/api/users/:id', async (c) => {
       return c.json({ success: false, message: 'Không thể xóa tài khoản Quản trị viên khởi tạo' }, 400);
     }
 
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     let sql = 'DELETE FROM users WHERE id = ?';
     let params = [id];
     if (!isSuperAdmin || companyId !== 'ALL') {
-      sql += ' AND (company_id = ? OR company_id IS NULL)';
+      sql += ' AND company_id = ?';
       params.push(companyId);
     }
 
@@ -3249,7 +3161,7 @@ async function ensureCategories(db) {
 app.get('/api/categories', async (c) => {
   try {
     await ensureCategories(c.env.DB);
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     const type = c.req.query('type');
     let query = 'SELECT * FROM categories';
     let params = [];
@@ -3278,12 +3190,12 @@ app.get('/api/categories', async (c) => {
 // Thêm danh mục mới (Chỉ ADMIN)
 app.post('/api/categories', async (c) => {
   try {
-    const role = c.req.header('x-user-role') || 'STAFF';
+    const role = c.get('user').role;
     if (role !== 'ADMIN') {
       return c.json({ success: false, message: 'Chỉ Quản trị viên (ADMIN) mới có quyền quản lý danh mục' }, 403);
     }
 
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const { type, name, code, description } = await c.req.json();
     if (!type || !name) {
       return c.json({ success: false, message: 'Phân loại và tên danh mục là bắt buộc' }, 400);
@@ -3304,13 +3216,13 @@ app.post('/api/categories', async (c) => {
 // Cập nhật danh mục (Chỉ ADMIN)
 app.put('/api/categories/:id', async (c) => {
   try {
-    const role = c.req.header('x-user-role') || 'STAFF';
+    const role = c.get('user').role;
     if (role !== 'ADMIN') {
       return c.json({ success: false, message: 'Chỉ Quản trị viên (ADMIN) mới có quyền sửa danh mục' }, 403);
     }
 
     const id = c.req.param('id');
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     const { name, code, description } = await c.req.json();
 
     let sql = `
@@ -3327,7 +3239,7 @@ app.put('/api/categories/:id', async (c) => {
       id
     ];
     if (!isSuperAdmin || companyId !== 'ALL') {
-      sql += ' AND (company_id = ? OR company_id IS NULL)';
+      sql += ' AND company_id = ?';
       params.push(companyId);
     }
 
@@ -3342,13 +3254,13 @@ app.put('/api/categories/:id', async (c) => {
 // Xóa danh mục (Chỉ ADMIN)
 app.delete('/api/categories/:id', async (c) => {
   try {
-    const role = c.req.header('x-user-role') || 'STAFF';
+    const role = c.get('user').role;
     if (role !== 'ADMIN') {
       return c.json({ success: false, message: 'Chỉ Quản trị viên (ADMIN) mới có quyền xóa danh mục' }, 403);
     }
 
     const id = c.req.param('id');
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     let sql = 'DELETE FROM categories WHERE id = ?';
     let params = [id];
     if (!isSuperAdmin || companyId !== 'ALL') {
@@ -3448,11 +3360,10 @@ async function getLicenseStatus(db, companyId) {
     const expireDate = tenant?.expire_date || null;
     const companyName = tenant?.company_name || 'Doanh Nghiệp';
 
-    let isExpired = false;
+    let isExpired = licenseStatus === 'EXPIRED' || licenseStatus === 'LOCKED';
     let daysRemaining = null;
 
     if (planCode === 'LIFETIME') {
-      isExpired = false;
       daysRemaining = null;
     } else if (expireDate) {
       const today = new Date();
@@ -3461,7 +3372,7 @@ async function getLicenseStatus(db, companyId) {
       exp.setHours(0, 0, 0, 0);
       const diffMs = exp.getTime() - today.getTime();
       daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-      if (daysRemaining < 0 || licenseStatus === 'EXPIRED') {
+      if (daysRemaining < 0 && licenseStatus !== 'LOCKED') {
         isExpired = true;
         licenseStatus = 'EXPIRED';
       }
@@ -3554,92 +3465,15 @@ async function getLicenseStatus(db, companyId) {
 // ==========================================
 app.get('/api/license/status', async (c) => {
   try {
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
     const targetCompId = (isSuperAdmin && (!companyId || companyId === 'ALL')) ? 'comp_1' : companyId;
     const license = await getLicenseStatus(c.env.DB, targetCompId);
-    return c.json({ success: true, data: license });
+    return c.json({ success: true, data: { ...license, canResetDemo: companyId === 'comp_1' && c.env.LOCAL_DEMO === 'true' } });
   } catch (err) {
     return c.json({ success: false, message: err.message }, 500);
   }
 });
 
-app.post('/api/license/activate', async (c) => {
-  try {
-    const { license_key } = await c.req.json();
-    if (!license_key || !license_key.trim()) {
-      return c.json({ success: false, message: 'Vui lòng cung cấp mã bản quyền (License Key)' }, 400);
-    }
-    const cleanKey = license_key.trim().toUpperCase();
-    const keyRecord = await c.env.DB.prepare('SELECT * FROM license_keys WHERE UPPER(license_key) = ?').bind(cleanKey).first().catch(() => null);
-
-    if (!keyRecord) {
-      return c.json({ success: false, message: 'Mã bản quyền không tồn tại trên hệ thống hoặc đã nhập sai.' }, 400);
-    }
-    if (keyRecord.status === 'REVOKED' || keyRecord.status === 'EXPIRED') {
-      return c.json({ success: false, message: 'Mã bản quyền này đã bị thu hồi hoặc đã hết hiệu lực.' }, 400);
-    }
-
-    const { companyId } = await getTenantContext(c);
-    const targetCompId = (!companyId || companyId === 'ALL') ? 'comp_1' : companyId;
-
-    let newExpire = null;
-    if (keyRecord.plan_code === 'LIFETIME' || keyRecord.duration_months >= 999) {
-      newExpire = '2099-12-31';
-    } else {
-      const months = Number(keyRecord.duration_months) || 12;
-      const d = new Date();
-      d.setMonth(d.getMonth() + months);
-      newExpire = d.toISOString().split('T')[0];
-    }
-
-    await c.env.DB.prepare(`
-      UPDATE company_tenants 
-      SET plan_code = ?, license_status = 'ACTIVE', expire_date = ?
-      WHERE id = ?
-    `).bind(keyRecord.plan_code, newExpire, targetCompId).run();
-
-    await c.env.DB.prepare(`
-      UPDATE license_keys
-      SET status = 'USED', company_id = ?, used_at = datetime('now')
-      WHERE id = ?
-    `).bind(targetCompId, keyRecord.id).run().catch(() => {});
-
-    const updatedLicense = await getLicenseStatus(c.env.DB, targetCompId);
-    return c.json({
-      success: true,
-      message: `Kích hoạt thành công gói ${keyRecord.plan_name || keyRecord.plan_code}! Toàn bộ giới hạn hệ thống đã được mở khóa.`,
-      data: updatedLicense
-    });
-  } catch (err) {
-    return c.json({ success: false, message: err.message }, 500);
-  }
-});
-
-app.post('/api/license/reset-demo', async (c) => {
-  try {
-    const { companyId } = await getTenantContext(c);
-    const targetCompId = (!companyId || companyId === 'ALL') ? 'comp_1' : companyId;
-
-    const expDate = new Date();
-    expDate.setDate(expDate.getDate() + 60);
-    const expStr = expDate.toISOString().split('T')[0];
-
-    await c.env.DB.prepare(`
-      UPDATE company_tenants 
-      SET plan_code = 'TRIAL_2M', license_status = 'ACTIVE', expire_date = ?
-      WHERE id = ?
-    `).bind(expStr, targetCompId).run();
-
-    const updatedLicense = await getLicenseStatus(c.env.DB, targetCompId);
-    return c.json({
-      success: true,
-      message: 'Đã chuyển về Gói Dùng Thử 2 Tháng (Trial 60N)',
-      data: updatedLicense
-    });
-  } catch (err) {
-    return c.json({ success: false, message: err.message }, 500);
-  }
-});
 
 app.get('/api/plans', async (c) => {
   try {
@@ -3654,461 +3488,100 @@ app.get('/api/plans', async (c) => {
   }
 });
 
+const privateSettings = new Set(['mail_api_key', 'gemini_api_key', 'license_key']);
+const companyRestrictedSettings = /^(?:license_|bank_)/;
+
 app.get('/api/settings', async (c) => {
-  try {
-    await initSettingsTable(c.env.DB);
-    const { companyId } = await getTenantContext(c);
-
-    // 1. Lấy cấu hình mặc định hệ thống
-    const res = await c.env.DB.prepare('SELECT * FROM system_settings ORDER BY category, key').all();
-    const rows = res.results || [];
-    const settingsMap = {};
-    rows.forEach((r) => {
-      settingsMap[r.key] = r.value;
-    });
-
-    // 2. Lấy cấu hình riêng theo từng tenant (company_settings)
-    if (companyId && companyId !== 'ALL' && companyId !== 'SYSTEM') {
-      const tenantSettings = await c.env.DB.prepare('SELECT key, value FROM company_settings WHERE company_id = ?').bind(companyId).all().catch(() => ({ results: [] }));
-      (tenantSettings.results || []).forEach((r) => {
-        settingsMap[r.key] = r.value;
-      });
-
-      // 3. Đồng bộ bổ sung từ company_tenants nếu có
-      const compTenant = await c.env.DB.prepare('SELECT * FROM company_tenants WHERE id = ?').bind(companyId).first().catch(() => null);
-      if (compTenant) {
-        if (compTenant.company_name) settingsMap['company_name'] = compTenant.company_name;
-        if (compTenant.tax_id) settingsMap['tax_id'] = compTenant.tax_id;
-        if (compTenant.admin_email) settingsMap['company_email'] = compTenant.admin_email;
-        if (compTenant.admin_phone) settingsMap['company_phone'] = compTenant.admin_phone;
-      }
+  const db = c.env.DB;
+  await initSettingsTable(db);
+  const { companyId, isSuperAdmin } = getTenantContext(c);
+  const { results } = await db.prepare('SELECT * FROM system_settings ORDER BY category, key').all();
+  const rows = results.filter(({ key }) => !privateSettings.has(key));
+  const settings = Object.fromEntries(rows.map(({ key, value }) => [key, value]));
+  if (!isSuperAdmin) {
+    const tenant = await db.prepare('SELECT key, value FROM company_settings WHERE company_id = ?').bind(companyId).all();
+    for (const { key, value } of tenant.results) {
+      if (!privateSettings.has(key) && !companyRestrictedSettings.test(key)) settings[key] = value;
     }
-
-    return c.json({
-      success: true,
-      data: {
-        raw: rows,
-        settings: settingsMap
-      }
-    });
-  } catch (err) {
-    return c.json({ success: false, message: err.message }, 500);
+    const company = await db.prepare('SELECT company_name, tax_id, admin_email, admin_phone FROM company_tenants WHERE id = ?').bind(companyId).first();
+    if (company) {
+      settings.company_name = company.company_name;
+      settings.tax_id = company.tax_id || '';
+      settings.company_email = company.admin_email || '';
+      settings.company_phone = company.admin_phone || '';
+    }
   }
+  return c.json({ success: true, data: { settings, raw: isSuperAdmin ? rows : [] } });
 });
 
 app.put('/api/settings', async (c) => {
-  try {
-    const role = c.req.header('x-user-role') || 'ADMIN';
-    if (role !== 'ADMIN' && role !== 'MANAGER') {
-      return c.json({ success: false, message: 'Chỉ Quản trị viên (ADMIN) hoặc Quản lý mới có quyền thay đổi cấu hình' }, 403);
-    }
-
-    await initSettingsTable(c.env.DB);
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
-    const body = await c.req.json().catch(() => ({}));
-    const settingsToUpdate = body.settings || body;
-    const now = new Date().toISOString();
-
-    // 1. Lưu cấu hình độc lập theo từng tenant vào company_settings
-    if (companyId && companyId !== 'ALL' && companyId !== 'SYSTEM') {
-      for (const [key, value] of Object.entries(settingsToUpdate)) {
-        await c.env.DB.prepare(`
-          INSERT INTO company_settings (company_id, key, value, updated_at)
-          VALUES (?, ?, ?, ?)
-          ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-        `).bind(companyId, key, String(value), now).run().catch(() => {});
-      }
-
-      // 2. Đồng bộ tên và thông tin sang company_tenants
-      const compName = settingsToUpdate['company_name'];
-      const taxId = settingsToUpdate['tax_id'];
-      const phone = settingsToUpdate['company_phone'];
-      const email = settingsToUpdate['company_email'];
-      if (compName || taxId || phone || email) {
-        await c.env.DB.prepare(`
-          UPDATE company_tenants
-          SET company_name = COALESCE(?, company_name),
-              tax_id = COALESCE(?, tax_id),
-              admin_phone = COALESCE(?, admin_phone),
-              admin_email = COALESCE(?, admin_email)
-          WHERE id = ?
-        `).bind(compName || null, taxId || null, phone || null, email || null, companyId).run().catch(() => {});
-      }
-
-      // 3. Nếu là comp_1 (demo), cập nhật thêm system_settings để giữ mẫu
-      if (companyId === 'comp_1') {
-        for (const [key, value] of Object.entries(settingsToUpdate)) {
-          await c.env.DB.prepare(`
-            UPDATE system_settings
-            SET value = ?, updated_at = ?
-            WHERE key = ?
-          `).bind(String(value), now, key).run().catch(() => {});
-        }
-      }
-    } else if (isSuperAdmin) {
-      for (const [key, value] of Object.entries(settingsToUpdate)) {
-        await c.env.DB.prepare(`
-          UPDATE system_settings
-          SET value = ?, updated_at = ?
-          WHERE key = ?
-        `).bind(String(value), now, key).run().catch(() => {});
-      }
-    }
-
-    // Lấy lại cấu hình đã cập nhật
-    const res = await c.env.DB.prepare('SELECT * FROM system_settings ORDER BY category, key').all();
-    const rows = res.results || [];
-    const settingsMap = {};
-    rows.forEach((r) => {
-      settingsMap[r.key] = r.value;
-    });
-    if (companyId && companyId !== 'ALL' && companyId !== 'SYSTEM') {
-      const tenantSettings = await c.env.DB.prepare('SELECT key, value FROM company_settings WHERE company_id = ?').bind(companyId).all().catch(() => ({ results: [] }));
-      (tenantSettings.results || []).forEach((r) => {
-        settingsMap[r.key] = r.value;
-      });
-    }
-
-    return c.json({
-      success: true,
-      message: 'Cập nhật cài đặt doanh nghiệp thành công',
-      data: {
-        raw: rows,
-        settings: settingsMap
-      }
-    });
-  } catch (err) {
-    return c.json({ success: false, message: err.message }, 500);
+  const db = c.env.DB;
+  const { companyId, isSuperAdmin, role } = getTenantContext(c);
+  const body = await c.req.json().catch(() => null);
+  const settings = body?.settings || body;
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    return c.json({ success: false, message: 'Cài đặt không hợp lệ.' }, 400);
   }
-});
-
-// ========================
-// 10.5 LICENSE & PAYWALL
-// ========================
-app.get('/api/license/status', async (c) => {
-  try {
-    const { companyId, isSuperAdmin } = await getTenantContext(c);
-
-    let companyName = 'OMNI ASSETS';
-    let planCode = 'TRIAL_2M';
-    let licenseStatus = 'ACTIVE';
-    let startDate = null;
-    let expireDate = null;
-    let isTrial = true;
-    let isExpired = false;
-    let daysRemaining = null;
-
-    if (isSuperAdmin) {
-      return c.json({
-        success: true,
-        data: {
-          tier: 'SUPER_ADMIN',
-          isDemo: false,
-          isTrial: false,
-          status: 'ACTIVE',
-          plan_code: 'MASTER',
-          plan_name: 'Quản Trị Nền Tảng Tối Cao',
-          badge: 'Master Admin',
-          expire_date: null,
-          days_remaining: null,
-          company_name: 'Hệ Thống Quản Trị Nền Tảng',
-          companyName: 'Hệ Thống Quản Trị Nền Tảng',
-          organization: 'Hệ Thống Quản Trị Nền Tảng',
-          limits: {
-            assets: { current: 0, max: 'UNLIMITED' },
-            users: { current: 0, max: 'UNLIMITED' },
-            contracts: { current: 0, max: 'UNLIMITED' },
-            finance: { current: 0, max: 'UNLIMITED' },
-            excelExport: true,
-            unwatermarkedPrint: true
-          }
-        }
-      });
-    }
-
-    if (companyId && companyId !== 'ALL' && companyId !== 'SYSTEM') {
-      const tenant = await c.env.DB
-        .prepare('SELECT id, company_name, plan_code, license_status, start_date, expire_date FROM company_tenants WHERE id = ?')
-        .bind(companyId)
-        .first()
-        .catch(() => null);
-
-      if (tenant) {
-        if (tenant.company_name) companyName = tenant.company_name;
-        if (tenant.plan_code) planCode = tenant.plan_code;
-        if (tenant.license_status) licenseStatus = tenant.license_status;
-        startDate = tenant.start_date || null;
-        expireDate = tenant.expire_date || null;
-      }
-    }
-
-    // Tính toán hạn dùng và số ngày còn lại
-    if (planCode === 'LIFETIME') {
-      daysRemaining = null;
-      expireDate = null;
-      isTrial = false;
-    } else if (expireDate) {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const exp = new Date(expireDate);
-      exp.setHours(0, 0, 0, 0);
-      const diffMs = exp.getTime() - today.getTime();
-      daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-      if (daysRemaining < 0 || licenseStatus === 'EXPIRED') {
-        isExpired = true;
-        licenseStatus = 'EXPIRED';
-      }
-    }
-
-    // Tên gói & nhãn hiển thị trực quan
-    let planName = 'Gói Dùng Thử 2 Tháng (Trial 60 Ngày)';
-    let badge = 'Dùng Thử 60 Ngày';
-    let tier = 'TRIAL';
-    let isDemo = isExpired || planCode === 'DEMO';
-
-    const isPaid = !isDemo && !isExpired && (planCode === 'ANNUAL_1Y' || planCode === 'ANNUAL_2Y' || planCode === 'LIFETIME');
-    isTrial = !isDemo && !isExpired && planCode === 'TRIAL_2M';
-
-    if (planCode === 'TRIAL_2M') {
-      planName = 'Gói Dùng Thử 2 Tháng (Trial 60 Ngày)';
-      badge = 'Dùng Thử 0đ (Hạn Chế Quyền)';
-      tier = 'TRIAL';
-    } else if (planCode === 'ANNUAL_1Y') {
-      planName = 'Gói Tiêu Chuẩn 1 Năm';
-      badge = 'Gói 1 Năm';
-      tier = 'ANNUAL';
-    } else if (planCode === 'ANNUAL_2Y') {
-      planName = 'Gói Tiết Kiệm 2 Năm';
-      badge = 'Gói 2 Năm';
-      tier = 'ANNUAL';
-    } else if (planCode === 'LIFETIME') {
-      planName = 'Gói Vĩnh Viễn Trọn Đời';
-      badge = 'Vĩnh Viễn (∞)';
-      tier = 'ENTERPRISE';
-      isDemo = false;
-    } else {
-      const planRow = await c.env.DB
-        .prepare('SELECT name, badge FROM pricing_plans WHERE code = ?')
-        .bind(planCode)
-        .first()
-        .catch(() => null);
-      if (planRow) {
-        planName = planRow.name;
-        badge = planRow.badge || planCode;
-      }
-    }
-
-    // Lấy key đã lưu (nếu có)
-    const keyRecord = await c.env.DB
-      .prepare("SELECT value FROM company_settings WHERE company_id = ? AND key = 'license_key'")
-      .bind(companyId)
-      .first()
-      .catch(() => null);
-
-    const [assetsCount, usersCount, contractsCount, financeCount, deptsCount] = await Promise.all([
-      c.env.DB.prepare('SELECT count(*) as count FROM assets WHERE company_id = ?').bind(companyId).first().catch(() => ({ count: 0 })),
-      c.env.DB.prepare('SELECT count(*) as count FROM users WHERE company_id = ?').bind(companyId).first().catch(() => ({ count: 0 })),
-      c.env.DB.prepare('SELECT count(*) as count FROM contracts WHERE company_id = ?').bind(companyId).first().catch(() => ({ count: 0 })),
-      c.env.DB.prepare('SELECT count(*) as count FROM finance WHERE company_id = ?').bind(companyId).first().catch(() => ({ count: 0 })),
-      c.env.DB.prepare('SELECT count(*) as count FROM categories WHERE company_id = ? AND type = "DEPARTMENT"').bind(companyId).first().catch(() => ({ count: 0 }))
-    ]);
-
-    const maxAssets = isPaid ? 'UNLIMITED' : (isTrial ? 20 : 5);
-    const maxUsers = isPaid ? 'UNLIMITED' : (isTrial ? 3 : 2);
-    const maxContracts = isPaid ? 'UNLIMITED' : (isTrial ? 5 : 2);
-    const maxFinance = isPaid ? 'UNLIMITED' : (isTrial ? 10 : 5);
-    const maxDepartments = isPaid ? 'UNLIMITED' : 1;
-
-    return c.json({
-      success: true,
-      data: {
-        tier,
-        isDemo,
-        isTrial,
-        isPaid,
-        isExpired,
-        status: licenseStatus,
-        plan_code: planCode,
-        plan_name: planName,
-        badge,
-        start_date: startDate,
-        expire_date: expireDate,
-        days_remaining: daysRemaining,
-        company_id: companyId,
-        company_name: companyName,
-        companyName: companyName,
-        organization: companyName,
-        key: keyRecord?.value || (planCode === 'TRIAL_2M' ? 'TRIAL-60-DAYS' : planCode === 'LIFETIME' ? 'OMNI-LIFETIME' : ''),
-        limits: {
-          assets: { current: assetsCount?.count || 0, max: maxAssets },
-          users: { current: usersCount?.count || 0, max: maxUsers },
-          contracts: { current: contractsCount?.count || 0, max: maxContracts },
-          finance: { current: financeCount?.count || 0, max: maxFinance },
-          departments: { current: deptsCount?.count || 1, max: maxDepartments },
-          excelExport: !isDemo,
-          unwatermarkedPrint: isPaid,
-          allowAutomatedEmails: isPaid,
-          allowTelegram: isPaid,
-          allowCustomStamp: isPaid,
-          allowAdvancedBackup: isPaid
-        }
-      }
-    });
-  } catch (err) {
-    return c.json({ success: false, message: err.message }, 500);
+  await initSettingsTable(db);
+  const now = new Date().toISOString();
+  const entries = Object.entries(settings).filter(([key, value]) => {
+    if (value == null || !['string', 'boolean', 'number'].includes(typeof value)) return false;
+    if (privateSettings.has(key) && (!String(value).trim() || role === 'MANAGER')) return false;
+    if (role === 'MANAGER' && ['dept_permissions', 'user_permissions'].includes(key)) return false;
+    return isSuperAdmin || !companyRestrictedSettings.test(key);
+  });
+  const updates = entries.map(([key, value]) => isSuperAdmin
+    ? db.prepare(`INSERT INTO system_settings (key, value, category, updated_at) VALUES (?, ?, 'GENERAL', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(key, String(value), now)
+    : db.prepare(`INSERT INTO company_settings (company_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(companyId, key, String(value), now));
+  if (!isSuperAdmin) {
+    updates.push(db.prepare(`UPDATE company_tenants SET company_name = COALESCE(?, company_name), tax_id = COALESCE(?, tax_id),
+      admin_email = COALESCE(?, admin_email), admin_phone = COALESCE(?, admin_phone) WHERE id = ?`)
+      .bind(settings.company_name ?? null, settings.tax_id ?? null, settings.company_email ?? null, settings.company_phone ?? null, companyId));
   }
+  if (updates.length) await db.batch(updates);
+  return c.json({ success: true, message: 'Cập nhật cài đặt doanh nghiệp thành công' });
 });
 
 app.post('/api/license/activate', async (c) => {
-  try {
-    const { license_key } = await c.req.json().catch(() => ({}));
-    const cleanKey = (license_key || '').trim().toUpperCase();
-
-    if (!cleanKey) {
-      return c.json({ success: false, message: 'Vui lòng nhập mã bản quyền (License Key)' }, 400);
-    }
-
-    const now = new Date().toISOString();
-    const { companyId } = await getTenantContext(c);
-
-    // 1. Kiểm tra trong bảng license_keys do Super Admin tạo
-    const dbKey = await c.env.DB.prepare('SELECT * FROM license_keys WHERE license_key = ?').bind(cleanKey).first().catch(() => null);
-
-    let planCode = 'LIFETIME';
-    let planName = 'Gói Vĩnh Viễn Trọn Đời';
-    let durationMonths = 120;
-
-    if (dbKey) {
-      if (dbKey.status === 'USED') {
-        return c.json({ success: false, message: 'Mã bản quyền này đã được kích hoạt trước đó.' }, 400);
-      }
-      if (dbKey.status === 'REVOKED') {
-        return c.json({ success: false, message: 'Mã bản quyền này đã bị thu hồi hoặc hết hiệu lực.' }, 400);
-      }
-      if (dbKey.company_id && companyId && dbKey.company_id !== companyId) {
-        return c.json({ success: false, message: 'Mã bản quyền này được chỉ định riêng cho doanh nghiệp khác.' }, 403);
-      }
-
-      planCode = dbKey.plan_code || 'LIFETIME';
-      planName = dbKey.plan_name || 'Bản Quyền Doanh Nghiệp';
-      durationMonths = Number(dbKey.duration_months) || 12;
-
-      // Đánh dấu key đã sử dụng
-      await c.env.DB.prepare(`
-        UPDATE license_keys 
-        SET status = 'USED', company_id = ?, activated_at = datetime('now')
-        WHERE id = ?
-      `).bind(companyId, dbKey.id).run();
-    } else {
-      return c.json({
-        success: false,
-        message: 'Mã bản quyền không hợp lệ hoặc không tồn tại trên hệ thống. Vui lòng kiểm tra lại hoặc liên hệ Hotline/Zalo 0394264400 để được cấp mã kích hoạt.'
-      }, 400);
-    }
-
-    // Tính ngày hết hạn
-    let expireDateVal = '2099-12-31';
-    if (planCode !== 'LIFETIME') {
-      const d = new Date();
-      d.setMonth(d.getMonth() + durationMonths);
-      expireDateVal = d.toISOString().slice(0, 10);
-    }
-
-    // Kích hoạt bản quyền cho từng tenant độc lập
-    if (companyId && companyId !== 'ALL' && companyId !== 'SYSTEM') {
-      await c.env.DB.prepare(`
-        UPDATE company_tenants
-        SET plan_code = ?, license_status = 'ACTIVE', expire_date = ?
-        WHERE id = ?
-      `).bind(planCode, expireDateVal, companyId).run();
-
-      await c.env.DB.prepare(`
-        INSERT INTO company_settings (company_id, key, value, updated_at)
-        VALUES (?, 'license_tier', 'ENTERPRISE', ?),
-               (?, 'license_key', ?, ?),
-               (?, 'license_status', 'ACTIVE', ?),
-               (?, 'license_activated_at', ?, ?)
-        ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-      `).bind(companyId, now, companyId, cleanKey, now, companyId, now, companyId, now, now).run().catch(() => {});
-    }
-
-    // Cập nhật cấu hình hệ thống
-    await initSettingsTable(c.env.DB);
-    await c.env.DB.prepare(`
-      UPDATE system_settings
-      SET value = 'ENTERPRISE', updated_at = ?
-      WHERE key = 'license_tier'
-    `).bind(now).run();
-
-    await c.env.DB.prepare(`
-      UPDATE system_settings
-      SET value = ?, updated_at = ?
-      WHERE key = 'license_key'
-    `).bind(cleanKey, now).run();
-
-    await c.env.DB.prepare(`
-      UPDATE system_settings
-      SET value = ?, updated_at = ?
-      WHERE key = 'license_activated_at'
-    `).bind(now, now).run();
-
-    return c.json({
-      success: true,
-      message: `🎉 Kích hoạt thành công ${planName}! Mọi chức năng đã được mở khóa toàn diện.`,
-      data: {
-        tier: 'ENTERPRISE',
-        plan_code: planCode,
-        isDemo: false,
-        key: cleanKey,
-        activatedAt: now,
-        expire_date: expireDateVal
-      }
-    });
-  } catch (err) {
-    return c.json({ success: false, message: err.message }, 500);
+  const { companyId } = getTenantContext(c);
+  const body = await c.req.json().catch(() => ({}));
+  const licenseKey = typeof body.license_key === 'string' ? body.license_key.trim().toUpperCase() : '';
+  if (!licenseKey || companyId === 'ALL') {
+    return c.json({ success: false, message: 'Cần mã bản quyền và tài khoản doanh nghiệp.' }, 400);
   }
+  const db = c.env.DB;
+  const key = await db.prepare('SELECT id, plan_code, duration_months FROM license_keys WHERE UPPER(license_key) = ?')
+    .bind(licenseKey).first();
+  const company = await db.prepare('SELECT id FROM company_tenants WHERE id = ?').bind(companyId).first();
+  if (!key || !company) return c.json({ success: false, message: 'Không tìm thấy mã bản quyền hoặc doanh nghiệp.' }, 400);
+
+  const expiry = new Date();
+  expiry.setUTCMonth(expiry.getUTCMonth() + (Number(key.duration_months) || 12));
+  const expireDate = key.plan_code === 'LIFETIME' || key.duration_months >= 999 ? '2099-12-31' : expiry.toISOString().slice(0, 10);
+  const [claim] = await db.batch([
+    db.prepare(`UPDATE license_keys SET status = 'USED', company_id = ?, activated_at = datetime('now')
+      WHERE id = ? AND status = 'ACTIVE' AND (company_id IS NULL OR company_id = '' OR company_id = ?)`)
+      .bind(companyId, key.id, companyId),
+    db.prepare(`UPDATE company_tenants SET plan_code = ?, license_status = 'ACTIVE', expire_date = ?
+      WHERE id = ? AND changes() = 1`).bind(key.plan_code, expireDate, companyId)
+  ]);
+  if (claim.meta.changes !== 1) {
+    return c.json({ success: false, message: 'Mã bản quyền hết hiệu lực, đã được dùng hoặc thuộc doanh nghiệp khác.' }, 409);
+  }
+  return c.json({ success: true, message: 'Kích hoạt bản quyền thành công!', data: await getLicenseStatus(db, companyId) });
 });
 
 app.post('/api/license/reset-demo', async (c) => {
-  try {
-    const now = new Date().toISOString();
-    const { companyId } = await getTenantContext(c);
-
-    if (companyId && companyId !== 'ALL' && companyId !== 'SYSTEM') {
-      await c.env.DB.prepare(`
-        UPDATE company_tenants
-        SET plan_code = 'DEMO', license_status = 'EXPIRED'
-        WHERE id = ?
-      `).bind(companyId).run();
-
-      await c.env.DB.prepare(`
-        INSERT INTO company_settings (company_id, key, value, updated_at)
-        VALUES (?, 'license_tier', 'DEMO', ?),
-               (?, 'license_key', '', ?)
-        ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-      `).bind(companyId, now, companyId, now).run().catch(() => {});
-    }
-
-    await c.env.DB.prepare(`
-      UPDATE system_settings
-      SET value = 'DEMO', updated_at = ?
-      WHERE key = 'license_tier'
-    `).bind(now).run();
-
-    await c.env.DB.prepare(`
-      UPDATE system_settings
-      SET value = '', updated_at = ?
-      WHERE key = 'license_key'
-    `).bind(now).run();
-
-    return c.json({
-      success: true,
-      message: 'Đã chuyển về chế độ Dùng Thử (Demo) để kiểm thử các giới hạn tính năng.',
-      data: { tier: 'DEMO', isDemo: true }
-    });
-  } catch (err) {
-    return c.json({ success: false, message: err.message }, 500);
+  const { companyId } = getTenantContext(c);
+  if (companyId !== 'comp_1' || c.env.LOCAL_DEMO !== 'true') {
+    return c.json({ success: false, message: 'Chức năng đặt lại chỉ dùng trong môi trường demo local.' }, 403);
   }
+  const db = c.env.DB;
+  await db.prepare(`UPDATE company_tenants SET plan_code = 'TRIAL_2M',
+    license_status = 'ACTIVE', expire_date = date('now', '+60 days') WHERE id = ?`).bind(companyId).run();
+  return c.json({ success: true, data: { ...await getLicenseStatus(db, companyId), canResetDemo: true } });
 });
 
 // ==========================================
@@ -4118,7 +3591,7 @@ app.post('/api/license/reset-demo', async (c) => {
 // 1. Gửi email kiểm tra kết nối (Test Email)
 app.post('/api/mail/test', async (c) => {
   try {
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const body = await c.req.json().catch(() => ({}));
     let targetEmail = (body.email || '').trim();
 
@@ -4172,11 +3645,10 @@ app.post('/api/mail/test', async (c) => {
 // 2. Gửi phiếu chấm công tháng đến email nhân sự (Hòm thư: attendance@omniassets.ryug.id.vn)
 app.post('/api/mail/send-timesheet', async (c) => {
   try {
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const body = await c.req.json().catch(() => ({}));
     const {
-      email,
-      user_name,
+      user_id,
       month,
       totalDaysWorked = 0,
       totalHours = 0,
@@ -4188,8 +3660,10 @@ app.post('/api/mail/send-timesheet', async (c) => {
       notes = ''
     } = body;
 
-    const targetEmail = (email || '').trim();
-    if (!targetEmail || !targetEmail.includes('@')) {
+    const employee = await c.env.DB.prepare('SELECT name, email FROM users WHERE id = ? AND company_id = ?')
+      .bind(typeof user_id === 'string' ? user_id : '', companyId).first();
+    const targetEmail = employee?.email;
+    if (!validEmail(targetEmail)) {
       return c.json({ success: false, message: 'Nhân viên này chưa có địa chỉ email hợp lệ.' }, 400);
     }
 
@@ -4198,7 +3672,7 @@ app.post('/api/mail/send-timesheet', async (c) => {
 
     const timesheetHtml = getTimesheetEmailHtml({
       companyName,
-      userName: user_name || 'Nhân viên',
+      userName: employee.name,
       month: month || getCurrentFinanceYearMonth(),
       totalDaysWorked,
       totalHours,
@@ -4215,7 +3689,7 @@ app.post('/api/mail/send-timesheet', async (c) => {
       companyId,
       senderType: 'attendance',
       to: targetEmail,
-      subject: `[${companyName}] Phiếu tổng hợp chấm công tháng ${month} - ${user_name}`,
+      subject: `[${companyName}] Phiếu tổng hợp chấm công tháng ${month} - ${employee.name}`,
       html: timesheetHtml
     });
 
@@ -4232,7 +3706,7 @@ app.post('/api/mail/send-timesheet', async (c) => {
 // 3. Gửi bản tin nhắc hạn vận hành 6:00 AM (Hòm thư: reports@omniassets.ryug.id.vn)
 app.post('/api/mail/send-daily-reminders', async (c) => {
   try {
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const body = await c.req.json().catch(() => ({}));
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
 
@@ -4254,9 +3728,9 @@ app.post('/api/mail/send-daily-reminders', async (c) => {
     }
 
     const [overdueTasks, upcomingContracts, expiredContracts] = await Promise.all([
-      c.env.DB.prepare("SELECT title, assignee, due_date FROM tasks WHERE (company_id = ? OR company_id IS NULL) AND status != 'COMPLETED' AND due_date < ? ORDER BY due_date ASC LIMIT 10").bind(companyId, today).all().catch(() => ({ results: [] })),
-      c.env.DB.prepare("SELECT contract_number, partner_name, end_date FROM contracts WHERE (company_id = ? OR company_id IS NULL) AND status = 'ACTIVE' AND end_date <= date('now', '+30 day') ORDER BY end_date ASC LIMIT 10").bind(companyId).all().catch(() => ({ results: [] })),
-      c.env.DB.prepare("SELECT contract_number, partner_name, end_date FROM contracts WHERE (company_id = ? OR company_id IS NULL) AND status = 'EXPIRED' ORDER BY end_date DESC LIMIT 10").bind(companyId).all().catch(() => ({ results: [] }))
+      c.env.DB.prepare("SELECT title, assignee, due_date FROM tasks WHERE company_id = ? AND status != 'COMPLETED' AND due_date < ? ORDER BY due_date ASC LIMIT 10").bind(companyId, today).all().catch(() => ({ results: [] })),
+      c.env.DB.prepare("SELECT contract_number, partner_name, end_date FROM contracts WHERE company_id = ? AND status = 'ACTIVE' AND end_date <= date('now', '+30 day') ORDER BY end_date ASC LIMIT 10").bind(companyId).all().catch(() => ({ results: [] })),
+      c.env.DB.prepare("SELECT contract_number, partner_name, end_date FROM contracts WHERE company_id = ? AND status = 'EXPIRED' ORDER BY end_date DESC LIMIT 10").bind(companyId).all().catch(() => ({ results: [] }))
     ]);
 
     const companyName = compTenant?.company_name || 'OMNIASSETS';
@@ -4299,7 +3773,7 @@ app.post('/api/mail/send-daily-reminders', async (c) => {
 // 4. Trung tâm Soạn & Phát Email (Broadcast / Direct Email)
 app.post('/api/mail/broadcast', async (c) => {
   try {
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const body = await c.req.json().catch(() => ({}));
     const {
       recipient_type = 'SINGLE', // 'SINGLE', 'ALL', 'DEPARTMENT'
@@ -4332,11 +3806,11 @@ app.post('/api/mail/broadcast', async (c) => {
       if (!target_department || !target_department.trim()) {
         return c.json({ success: false, message: 'Vui lòng chọn phòng ban nhận thư' }, 400);
       }
-      const users = await c.env.DB.prepare('SELECT email FROM users WHERE (company_id = ? OR company_id IS NULL) AND department = ? AND status = "ACTIVE" AND email LIKE "%@%"').bind(companyId, target_department.trim()).all().catch(() => ({ results: [] }));
+      const users = await c.env.DB.prepare('SELECT email FROM users WHERE company_id = ? AND department = ? AND status = "ACTIVE" AND email LIKE "%@%"').bind(companyId, target_department.trim()).all().catch(() => ({ results: [] }));
       recipients = (users.results || []).map(u => (u.email || '').trim().toLowerCase());
     } else {
       // ALL
-      const users = await c.env.DB.prepare('SELECT email FROM users WHERE (company_id = ? OR company_id IS NULL) AND status = "ACTIVE" AND email LIKE "%@%"').bind(companyId).all().catch(() => ({ results: [] }));
+      const users = await c.env.DB.prepare('SELECT email FROM users WHERE company_id = ? AND status = "ACTIVE" AND email LIKE "%@%"').bind(companyId).all().catch(() => ({ results: [] }));
       recipients = (users.results || []).map(u => (u.email || '').trim().toLowerCase());
     }
 
@@ -4421,7 +3895,7 @@ async function initSupportTicketsTable(db) {
 // 5. Gửi Yêu Cầu Hỗ Trợ Kỹ Thuật & Vận Hành Về Ban Quản Trị Hệ Thống
 app.post('/api/mail/send-support', async (c) => {
   try {
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const body = await c.req.json().catch(() => ({}));
     const {
       sender_name,
@@ -4502,7 +3976,7 @@ app.post('/api/mail/send-support', async (c) => {
 // 5.6 Super Admin Support Desk: Lấy danh sách yêu cầu hỗ trợ (Support Tickets)
 app.get('/api/super-admin/support-tickets', async (c) => {
   try {
-    const { isSuperAdmin, role, email } = await getTenantContext(c);
+    const { isSuperAdmin, role, email } = getTenantContext(c);
     if (!isSuperAdmin && role !== 'SUPER_ADMIN' && email !== 'adminManager@gmail.com') {
       return c.json({ success: false, message: 'Chỉ Super Admin mới có quyền truy cập hòm thư hỗ trợ' }, 403);
     }
@@ -4527,7 +4001,7 @@ app.get('/api/super-admin/support-tickets', async (c) => {
 // 5.7 Super Admin Support Desk: Phản hồi trực tiếp yêu cầu hỗ trợ (Reply Ticket via support@omniassets.ryug.id.vn)
 app.post('/api/super-admin/support-tickets/reply', async (c) => {
   try {
-    const { isSuperAdmin, role, email } = await getTenantContext(c);
+    const { isSuperAdmin, role, email } = getTenantContext(c);
     if (!isSuperAdmin && role !== 'SUPER_ADMIN' && email !== 'adminManager@gmail.com') {
       return c.json({ success: false, message: 'Chỉ Super Admin mới có quyền phản hồi yêu cầu hỗ trợ' }, 403);
     }
@@ -4622,7 +4096,7 @@ app.post('/api/super-admin/support-tickets/reply', async (c) => {
 // Hòm thư gửi nội bộ: tasks@omniassets.ryug.id.vn (Quản Lý & Vận Hành Doanh Nghiệp)
 app.post('/api/mail/send-management-notification', async (c) => {
   try {
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const body = await c.req.json().catch(() => ({}));
     const { subject, message, sender_name } = body;
 
@@ -4634,7 +4108,7 @@ app.post('/api/mail/send-management-notification', async (c) => {
     let usersQuery = `
       SELECT id, name, email, role, department 
       FROM users 
-      WHERE (company_id = ? OR company_id IS NULL)
+      WHERE company_id = ?
         AND (role = 'ADMIN' OR role = 'MANAGER')
         AND status != 'INACTIVE'
         AND email LIKE '%@%'
@@ -4718,7 +4192,7 @@ app.post('/api/mail/send-management-notification', async (c) => {
 // 1. Thống kê & Danh sách đối tượng nhận thư cho Super Admin
 app.get('/api/super-admin/announcements/recipients', async (c) => {
   try {
-    const { isSuperAdmin, userId } = await getTenantContext(c);
+    const { isSuperAdmin, userId } = getTenantContext(c);
     const u = userId ? await c.env.DB.prepare('SELECT role, email FROM users WHERE id = ?').bind(userId).first().catch(() => null) : null;
     const isSuper = isSuperAdmin || u?.role === 'SUPER_ADMIN' || u?.email === 'adminManager@gmail.com';
     if (!isSuper) {
@@ -4804,7 +4278,7 @@ app.get('/api/super-admin/announcements/recipients', async (c) => {
 // 2. Phát thông báo gói dịch vụ / nền tảng từ notifications@omniassets.ryug.id.vn
 app.post('/api/super-admin/announcements/broadcast', async (c) => {
   try {
-    const { isSuperAdmin, userId } = await getTenantContext(c);
+    const { isSuperAdmin, userId } = getTenantContext(c);
     const u = userId ? await c.env.DB.prepare('SELECT role, email FROM users WHERE id = ?').bind(userId).first().catch(() => null) : null;
     const isSuper = isSuperAdmin || u?.role === 'SUPER_ADMIN' || u?.email === 'adminManager@gmail.com';
     if (!isSuper) {
@@ -4932,7 +4406,7 @@ app.get('/api/mail/templates', async (c) => {
 // ========================
 app.post('/api/ai/chat', async (c) => {
   try {
-    const { companyId } = await getTenantContext(c);
+    const { companyId } = getTenantContext(c);
     const { message, activeTab, userRole, userName } = await c.req.json().catch(() => ({}));
     const q = (message || '').toLowerCase().trim();
 
@@ -5197,9 +4671,11 @@ async function refreshDailyReminders(db) {
           if (reportEmails.length === 0) continue;
 
           const [overdueTasks, upcomingContracts, expiredContracts] = await Promise.all([
-            db.prepare("SELECT title, assignee, due_date FROM tasks WHERE company_id = ? AND status != 'COMPLETED' AND due_date < ? ORDER BY due_date ASC LIMIT 10").bind(comp.id, today).all().catch(() => ({ results: [] })),
-            db.prepare("SELECT contract_number, partner_name, end_date FROM contracts WHERE company_id = ? AND status = 'ACTIVE' AND end_date <= date('now', '+30 day') ORDER BY end_date ASC LIMIT 10").bind(comp.id).all().catch(() => ({ results: [] })),
-            db.prepare("SELECT contract_number, partner_name, end_date FROM contracts WHERE company_id = ? AND status = 'EXPIRED' ORDER BY end_date DESC LIMIT 10").bind(comp.id).all().catch(() => ({ results: [] }))
+            db.prepare(`SELECT t.title, u.name AS assignee, t.due_date FROM tasks t
+              LEFT JOIN users u ON t.assigned_to_user_id = u.id AND t.company_id = u.company_id
+              WHERE t.company_id = ? AND t.status != 'COMPLETED' AND t.due_date < ? ORDER BY t.due_date ASC LIMIT 10`).bind(comp.id, today).all(),
+            db.prepare("SELECT code AS contract_number, partner_name, end_date FROM contracts WHERE company_id = ? AND status = 'ACTIVE' AND end_date <= date('now', '+30 day') ORDER BY end_date ASC LIMIT 10").bind(comp.id).all(),
+            db.prepare("SELECT code AS contract_number, partner_name, end_date FROM contracts WHERE company_id = ? AND status = 'EXPIRED' ORDER BY end_date DESC LIMIT 10").bind(comp.id).all()
           ]);
 
           const hasAlerts = (overdueTasks.results?.length > 0) || (upcomingContracts.results?.length > 0) || (expiredContracts.results?.length > 0);
@@ -5453,6 +4929,7 @@ app.post('/api/super-admin/companies', async (c) => {
       tax_id,
       admin_name,
       admin_email,
+      admin_password,
       admin_phone,
       plan_code = 'TRIAL_2M',
       license_status = 'ACTIVE',
@@ -5465,6 +4942,14 @@ app.post('/api/super-admin/companies', async (c) => {
     if (!company_name?.trim()) {
       return c.json({ success: false, message: 'Vui lòng nhập tên công ty / doanh nghiệp' }, 400);
     }
+    const emailClean = admin_email?.trim().toLowerCase();
+    if (emailClean && (typeof admin_password !== 'string' || admin_password.trim().length < 12 || admin_password.trim().length > 256)) {
+      return c.json({ success: false, message: 'Mật khẩu quản trị phải có từ 12 đến 256 ký tự.' }, 400);
+    }
+    if (emailClean && await c.env.DB.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(emailClean).first()) {
+      return c.json({ success: false, message: 'Email quản trị đã tồn tại.' }, 409);
+    }
+    const passwordHash = emailClean ? await hashPassword(admin_password.trim()) : null;
 
     const companyId = `comp_${Date.now()}`;
     const today = new Date().toISOString().slice(0, 10);
@@ -5473,6 +4958,7 @@ app.post('/api/super-admin/companies', async (c) => {
     // Calculate expire date if missing based on plan
     let expireDateVal = expire_date;
     if (!expireDateVal) {
+      await initPricingPlansTable(c.env.DB);
       const plan = await c.env.DB.prepare('SELECT duration_months FROM pricing_plans WHERE code = ?').bind(plan_code).first();
       const months = plan ? plan.duration_months : 2;
       const d = new Date(startDateVal);
@@ -5480,7 +4966,7 @@ app.post('/api/super-admin/companies', async (c) => {
       expireDateVal = d.toISOString().slice(0, 10);
     }
 
-    await c.env.DB.prepare(`
+    const changes = [c.env.DB.prepare(`
       INSERT INTO company_tenants (id, company_name, tax_id, admin_name, admin_email, admin_phone, plan_code, license_status, start_date, expire_date, revenue, notes, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
     `).bind(
@@ -5496,12 +4982,12 @@ app.post('/api/super-admin/companies', async (c) => {
       expireDateVal,
       Number(revenue) || 0,
       notes ? notes.trim() : ''
-    ).run();
+    )];
 
     // Nếu có phát sinh doanh thu > 0, tạo một license order ghi nhận
     if (Number(revenue) > 0) {
       const orderId = `ord_${Date.now()}`;
-      await c.env.DB.prepare(`
+      changes.push(c.env.DB.prepare(`
         INSERT INTO license_orders (id, company_id, company_name, plan_code, plan_name, amount, payment_status, order_date, notes, created_at)
         VALUES (?, ?, ?, ?, ?, ?, 'PAID', ?, ?, datetime('now'))
       `).bind(
@@ -5513,28 +4999,25 @@ app.post('/api/super-admin/companies', async (c) => {
         Number(revenue),
         startDateVal,
         'Khởi tạo đơn hàng từ cổng Quản trị Tổng'
-      ).run();
+      ));
     }
 
     // Nếu có khai báo admin_email, tự động tạo tài khoản Quản trị viên cho doanh nghiệp đó
-    if (admin_email && admin_email.trim()) {
-      const emailClean = admin_email.trim().toLowerCase();
-      const existingUser = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(emailClean).first();
-      if (!existingUser) {
+    if (emailClean) {
         const userId = `usr_${Date.now()}`;
-        await c.env.DB.prepare(`
-          INSERT INTO users (id, company_id, name, email, password, role, status, phone, created_at)
-          VALUES (?, ?, ?, ?, ?, 'ADMIN', 'ACTIVE', ?, datetime('now'))
+        changes.push(c.env.DB.prepare(`
+          INSERT INTO users (id, company_id, name, email, password, role, department, status, phone, created_at)
+          VALUES (?, ?, ?, ?, ?, 'ADMIN', 'Ban Giám Đốc', 'ACTIVE', ?, datetime('now'))
         `).bind(
           userId,
           companyId,
           admin_name ? admin_name.trim() : 'Quản Trị Viên',
           emailClean,
-          '123456',
+          passwordHash,
           admin_phone ? admin_phone.trim() : null
-        ).run();
-      }
+        ));
     }
+    await c.env.DB.batch(changes);
 
     return c.json({
       success: true,
@@ -5853,6 +5336,24 @@ app.get('/api/super-admin/revenue-orders', async (c) => {
 });
 
 // 10. Tạo đơn hàng mới / xác nhận thu tiền
+app.post('/api/license/orders', async (c) => {
+  const { companyId } = getTenantContext(c);
+  const { plan_code, notes } = await c.req.json().catch(() => ({}));
+  const db = c.env.DB;
+  await initPricingPlansTable(db);
+  const plan = await db.prepare('SELECT code, name, price FROM pricing_plans WHERE code = ? AND is_active = 1')
+    .bind(typeof plan_code === 'string' ? plan_code : '').first();
+  const company = await db.prepare('SELECT company_name FROM company_tenants WHERE id = ?').bind(companyId).first();
+  if (!plan || !company || !(plan.price > 0)) {
+    return c.json({ success: false, message: 'Gói dịch vụ hoặc doanh nghiệp không hợp lệ.' }, 400);
+  }
+  const id = 'ord_' + crypto.randomUUID();
+  await db.prepare(`INSERT INTO license_orders (id, company_id, company_name, plan_code, plan_name, amount, payment_status, order_date, notes)
+    VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`)
+    .bind(id, companyId, company.company_name, plan.code, plan.name, plan.price, getTodayFinanceDate(), typeof notes === 'string' ? notes.slice(0, 500) : '').run();
+  return c.json({ success: true, data: { id } }, 201);
+});
+
 app.post('/api/super-admin/orders', async (c) => {
   try {
     const body = await c.req.json();
@@ -5912,24 +5413,15 @@ app.put('/api/super-admin/orders/:id/approve', async (c) => {
       return c.json({ success: false, message: 'Không tìm thấy đơn hàng' }, 404);
     }
 
-    if (order.payment_status === 'PAID') {
-      return c.json({ success: false, message: 'Đơn hàng này đã được duyệt và kích hoạt trước đó.' }, 400);
+    if (order.payment_status !== 'PENDING') {
+      return c.json({ success: false, message: 'Đơn hàng không còn ở trạng thái chờ duyệt.' }, 409);
     }
 
-    // Tìm kiếm thông tin doanh nghiệp theo company_id hoặc company_name
-    let tenant = null;
-    if (order.company_id && order.company_id !== 'comp_1') {
-      tenant = await c.env.DB.prepare('SELECT * FROM company_tenants WHERE id = ?').bind(order.company_id).first();
-    }
-    if (!tenant && order.company_name) {
-      tenant = await c.env.DB.prepare('SELECT * FROM company_tenants WHERE company_name LIKE ?').bind(`%${order.company_name.trim()}%`).first();
-    }
+    const tenant = order.company_id
+      ? await c.env.DB.prepare('SELECT * FROM company_tenants WHERE id = ?').bind(order.company_id).first()
+      : null;
     if (!tenant) {
-      // Fallback: nếu hệ thống chỉ có 1 công ty tenant
-      const allTenants = await c.env.DB.prepare('SELECT * FROM company_tenants LIMIT 2').all();
-      if (allTenants?.results?.length === 1) {
-        tenant = allTenants.results[0];
-      }
+      return c.json({ success: false, message: 'Đơn hàng chưa liên kết với doanh nghiệp hợp lệ.' }, 409);
     }
 
     // Lấy thông tin gói cước
@@ -5953,28 +5445,18 @@ app.put('/api/super-admin/orders/:id/approve', async (c) => {
       newExpireDate = baseDate.toISOString().slice(0, 10);
     }
 
-    // 1. Cập nhật trạng thái đơn hàng thành PAID
     const approvedNote = (order.notes || '') + ' [Đã duyệt & kích hoạt lúc ' + new Date().toLocaleString('vi-VN') + ']';
-    await c.env.DB.prepare(`
-      UPDATE license_orders 
-      SET payment_status = 'PAID', notes = ? 
-      WHERE id = ?
-    `).bind(approvedNote.trim(), orderId).run();
-
-    // 2. Kích hoạt bản quyền cho doanh nghiệp (nếu tìm thấy tenant)
-    if (tenant) {
-      await c.env.DB.prepare(`
-        UPDATE company_tenants 
-        SET plan_code = ?, license_status = 'ACTIVE', expire_date = ?, revenue = COALESCE(revenue, 0) + ? 
-        WHERE id = ?
-      `).bind(order.plan_code, newExpireDate, Number(order.amount) || 0, tenant.id).run();
-
-      // Đồng bộ license_key tương ứng nếu cần
-      await c.env.DB.prepare(`
-        INSERT INTO company_settings (id, company_id, key, value, updated_at)
-        VALUES (?, ?, 'license_key', ?, datetime('now'))
-        ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
-      `).bind(`set_${Date.now()}`, tenant.id, order.plan_code === 'LIFETIME' ? 'OMNI-LIFETIME' : `OMNI-${order.plan_code}-${Date.now().toString().slice(-4)}`).run().catch(() => {});
+    const [approval] = await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE license_orders SET payment_status = 'PAID', notes = ?
+        WHERE id = ? AND company_id = ? AND payment_status = 'PENDING'
+        AND EXISTS (SELECT 1 FROM company_tenants WHERE id = ? AND expire_date IS ? AND license_status = ?)`)
+        .bind(approvedNote.trim(), orderId, tenant.id, tenant.id, tenant.expire_date, tenant.license_status),
+      c.env.DB.prepare(`UPDATE company_tenants
+        SET plan_code = ?, license_status = 'ACTIVE', expire_date = ?, revenue = COALESCE(revenue, 0) + ?
+        WHERE id = ? AND changes() = 1`).bind(order.plan_code, newExpireDate, Number(order.amount) || 0, tenant.id)
+    ]);
+    if (approval.meta.changes !== 1) {
+      return c.json({ success: false, message: 'Đơn hàng hoặc bản quyền đã thay đổi. Vui lòng tải lại.' }, 409);
     }
 
     // 3. Tự động gửi Email chúc mừng & xác nhận kích hoạt cho doanh nghiệp
@@ -6052,11 +5534,11 @@ app.put('/api/super-admin/orders/:id/cancel', async (c) => {
     }
 
     const updatedNote = (order.notes || '') + ` [Đã hủy: ${reason}]`;
-    await c.env.DB.prepare(`
-      UPDATE license_orders 
-      SET payment_status = 'CANCELLED', notes = ? 
-      WHERE id = ?
-    `).bind(updatedNote.trim(), orderId).run();
+    const cancellation = await c.env.DB.prepare(`UPDATE license_orders SET payment_status = 'CANCELLED', notes = ?
+      WHERE id = ? AND payment_status = 'PENDING'`).bind(updatedNote.trim(), orderId).run();
+    if (cancellation.meta.changes !== 1) {
+      return c.json({ success: false, message: 'Chỉ có thể hủy đơn đang chờ duyệt.' }, 409);
+    }
 
     return c.json({ success: true, message: 'Đã hủy đơn hàng thành công!' });
   } catch (err) {
@@ -6086,8 +5568,14 @@ app.get('/api/reminders/status', async (c) => {
 // Endpoint làm mới ngay lập tức
 app.post('/api/reminders/refresh', async (c) => {
   try {
-    const result = await refreshDailyReminders(c.env.DB);
-    return c.json(result);
+    const { companyId, isSuperAdmin } = getTenantContext(c);
+    const today = getTodayFinanceDate();
+    const query = "UPDATE contracts SET status = 'EXPIRED' WHERE status = 'ACTIVE' AND end_date < ?";
+    const update = isSuperAdmin
+      ? c.env.DB.prepare(query).bind(today)
+      : c.env.DB.prepare(`${query} AND company_id = ?`).bind(today, companyId);
+    await update.run();
+    return c.json({ success: true, today });
   } catch (err) {
     return c.json({ success: false, message: err.message }, 500);
   }

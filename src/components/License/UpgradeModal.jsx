@@ -161,8 +161,8 @@ export function UpgradeModal({
     setSelectedPlan(plan);
     setPaymentCompleted(false);
     if (plan.price === 0) {
-      // Gói 0đ dùng thử
-      handleResetDemo();
+      if (licenseInfo?.canResetDemo) handleResetDemo();
+      else setError('Gói dùng thử được cấp khi đăng ký doanh nghiệp mới.');
       return;
     }
     // Gói có phí: CHUYỂN SANG MÀN THANH TOÁN
@@ -175,22 +175,15 @@ export function UpgradeModal({
     if (!selectedPlan) return;
     try {
       setSubmittingPayment(true);
-      const companyId = licenseInfo?.company_id || currentUser?.company_id || 'comp_1';
       const companyName = propCompanyName || licenseInfo?.company_name || licenseInfo?.companyName || licenseInfo?.organization || currentUser?.company_name || 'Khách Hàng Doanh Nghiệp';
-      const orderId = `ORD-${Date.now().toString().slice(-6)}`;
 
-      await api.createSuperAdminOrder({
-        company_id: companyId,
-        company_name: companyName,
+      const order = await api.createLicenseOrder({
         plan_code: selectedPlan.code,
-        plan_name: selectedPlan.name,
-        amount: selectedPlan.price,
-        payment_status: 'PENDING',
         notes: `Khách quét VietQR chuyển khoản gói: ${selectedPlan.name} (${formatCurrency(selectedPlan.price)}). Cú pháp: ${transferSyntax}. Chờ Admin kiểm tra sao kê & duyệt kích hoạt.`
       });
 
       setCreatedOrder({
-        id: orderId,
+        id: order.data.id,
         company_name: companyName,
         plan_name: selectedPlan.name,
         amount: selectedPlan.price,
@@ -1287,7 +1280,7 @@ export function UpgradeModal({
                     )}
                   </button>
 
-                  {!isDemo && (
+                  {!isDemo && licenseInfo?.canResetDemo && (
                     <button
                       type="button"
                       onClick={handleResetDemo}

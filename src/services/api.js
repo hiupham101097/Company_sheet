@@ -3,38 +3,23 @@ import { getCurrentFinanceYear } from '../utils/financeHelper.js';
 const API_BASE = '/api';
 
 async function request(endpoint, options = {}) {
-  let userRole = 'STAFF';
-  let userId = '';
-  let companyId = '';
-  try {
-    const userStr = localStorage.getItem('currentUser');
-    if (userStr) {
-      const u = JSON.parse(userStr);
-      userRole = u.role || 'STAFF';
-      userId = u.id || '';
-      companyId = u.company_id || '';
-    }
-  } catch {}
-
   const res = await fetch(`${API_BASE}${endpoint}`, {
+    ...options,
     headers: {
       'Content-Type': 'application/json',
-      'x-user-role': userRole,
-      'x-user-id': userId,
-      'x-company-id': companyId,
       'x-request-timestamp': Date.now().toString(),
       ...options.headers,
     },
-    ...options,
   });
 
-  const data = await res.json();
+  const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const err = new Error(data.message || 'Lỗi kết nối máy chủ');
-    err.code = data.code;
+    const err = new Error(data?.message || `Máy chủ trả lỗi HTTP ${res.status}.`);
+    err.code = data?.code;
     err.status = res.status;
     throw err;
   }
+  if (!data) throw new Error('Máy chủ trả về dữ liệu không hợp lệ.');
   return data;
 }
 
@@ -47,9 +32,13 @@ export const api = {
 
   // Xác thực đăng nhập & Đăng ký doanh nghiệp
   login: (credentials) => request('/auth/login', { method: 'POST', body: JSON.stringify(credentials) }),
+  acceptInvitation: (data) => request('/auth/accept-invitation', { method: 'POST', body: JSON.stringify(data) }),
+  getSession: () => request('/auth/session'),
+  logout: () => request('/auth/logout', { method: 'POST' }),
+  createLicenseOrder: (data) => request('/license/orders', { method: 'POST', body: JSON.stringify(data) }),
   sendRegistrationOtp: (data) => request('/auth/send-registration-otp', { method: 'POST', body: JSON.stringify(data) }),
   registerCompany: (data) => request('/auth/register-company', { method: 'POST', body: JSON.stringify(data) }),
-  getProfile: (id) => request(id ? `/auth/profile?id=${id}` : '/auth/profile'),
+  getProfile: () => request('/auth/profile'),
   updateProfile: (data) => request('/auth/profile', { method: 'PUT', body: JSON.stringify(data) }),
 
   // Quản lý Danh mục động (Categories API)
@@ -108,6 +97,7 @@ export const api = {
   // Người dùng
   getUsers: () => request('/users'),
   createUser: (data) => request('/users', { method: 'POST', body: JSON.stringify(data) }),
+  resendInvitation: (id) => request(`/users/${id}/resend-invitation`, { method: 'POST' }),
   updateUser: (id, data) => request(`/users/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteUser: (id) => request(`/users/${id}`, { method: 'DELETE' }),
 

@@ -32,8 +32,8 @@ export function Login({ onLoginSuccess }) {
   const [sendingOtp, setSendingOtp] = useState(false);
 
   // Login form state
-  const [email, setEmail] = useState('an.nguyen@enterprise.vn');
-  const [password, setPassword] = useState('123456');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
 
   // Register form state
   const [registerData, setRegisterData] = useState({
@@ -59,36 +59,6 @@ export function Login({ onLoginSuccess }) {
     }
   }, [otpCountdown]);
 
-  const sampleAccounts = [
-    {
-      name: 'Nguyễn Văn An',
-      role: 'ADMIN (Ban Giám Đốc)',
-      email: 'an.nguyen@enterprise.vn',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-      badgeColor: 'bg-rose-50 text-rose-700 border-rose-200'
-    },
-    {
-      name: 'Trần Thị Mai',
-      role: 'MANAGER (Kế Toán & Tài Chính)',
-      email: 'mai.tran@enterprise.vn',
-      avatar: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=150&auto=format&fit=crop&q=80',
-      badgeColor: 'bg-amber-50 text-amber-700 border-amber-200'
-    },
-    {
-      name: 'Lê Hoàng Nam',
-      role: 'STAFF (Kỹ Thuật & IT)',
-      email: 'nam.le@enterprise.vn',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
-      badgeColor: 'bg-sky-50 text-sky-700 border-sky-200'
-    }
-  ];
-
-  const handleQuickSelect = (acc) => {
-    setEmail(acc.email);
-    setPassword('123456');
-    setError(null);
-  };
-
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -97,14 +67,7 @@ export function Login({ onLoginSuccess }) {
     try {
       const res = await api.login({ email, password });
       if (res.success && res.data?.user) {
-        const u = { ...res.data.user };
-        if (u.email?.toLowerCase() === 'adminmanager@gmail.com') {
-          u.role = 'SUPER_ADMIN';
-          u.company_id = 'SYSTEM';
-          u.company_name = 'Hệ Thống Quản Trị Nền Tảng (Master)';
-        }
-        localStorage.setItem('currentUser', JSON.stringify(u));
-        if (onLoginSuccess) onLoginSuccess(u);
+        onLoginSuccess?.(res.data.user);
       } else {
         setError(res.message || 'Đăng nhập không thành công');
       }
@@ -137,8 +100,8 @@ export function Login({ onLoginSuccess }) {
       setError('Vui lòng nhập địa chỉ email quản trị hợp lệ để nhận mã OTP');
       return;
     }
-    if (!registerData.admin_password || registerData.admin_password.length < 6) {
-      setError('Mật khẩu quản trị phải có tối thiểu 6 ký tự');
+    if (!registerData.admin_password || registerData.admin_password.trim().length < 12) {
+      setError('Mật khẩu quản trị phải có tối thiểu 12 ký tự');
       return;
     }
     if (registerData.admin_password !== registerData.admin_confirm_password) {
@@ -184,7 +147,6 @@ export function Login({ onLoginSuccess }) {
       });
       if (res.success && res.data?.user) {
         setSuccessMsg('Xác thực OTP thành công! Đang chuyển hướng vào hệ thống...');
-        localStorage.setItem('currentUser', JSON.stringify(res.data.user));
         setTimeout(() => {
           if (onLoginSuccess) onLoginSuccess(res.data.user);
         }, 1200);
@@ -267,45 +229,22 @@ export function Login({ onLoginSuccess }) {
         {/* ================= MODE: LOGIN ================= */}
         {mode === 'LOGIN' && (
           <div className="space-y-6">
-            {/* Quick Account Switcher (Tài khoản mẫu) */}
-            <div className="space-y-2">
-              <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider text-center">
-                Chọn nhanh tài khoản mẫu
-              </p>
-              <div className="space-y-1.5">
-                {sampleAccounts.map((acc) => (
-                  <button
-                    key={acc.email}
-                    type="button"
-                    onClick={() => handleQuickSelect(acc)}
-                    className={`w-full p-2.5 rounded-xl border flex items-center justify-between text-left transition-all ${
-                      email === acc.email
-                        ? 'border-pastel-500 bg-pastel-50/70 shadow-xs'
-                        : 'border-slate-200/70 hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <img src={acc.avatar} alt={acc.name} className="w-7 h-7 rounded-lg object-cover" />
-                      <div>
-                        <p className="text-xs font-bold text-slate-800 leading-tight">{acc.name}</p>
-                        <p className="text-[10px] text-slate-400">{acc.email}</p>
-                      </div>
-                    </div>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${acc.badgeColor}`}>
-                      {acc.role.split(' ')[0]}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
+            {import.meta.env.DEV && (
+              <button type="button" className="text-xs font-semibold text-pastel-700 underline" onClick={() => {
+                setEmail('local-admin@omniassets.test');
+                setPassword('omni-local-demo');
+                setError(null);
+              }}>Điền tài khoản demo local</button>
+            )}
             {/* Login Form */}
             <form onSubmit={handleLogin} className="space-y-4 pt-1">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Email đăng nhập</label>
+                <label htmlFor="login-email" className="block text-xs font-semibold text-slate-700 mb-1">Email đăng nhập</label>
                 <div className="relative">
                   <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
+                    id="login-email"
+                    autoComplete="username"
                     type="email"
                     required
                     value={email}
@@ -317,10 +256,12 @@ export function Login({ onLoginSuccess }) {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Mật khẩu</label>
+                <label htmlFor="login-password" className="block text-xs font-semibold text-slate-700 mb-1">Mật khẩu</label>
                 <div className="relative">
                   <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
+                    id="login-password"
+                    autoComplete="current-password"
                     type="password"
                     required
                     value={password}
@@ -329,9 +270,6 @@ export function Login({ onLoginSuccess }) {
                     className="w-full pl-9 pr-4 py-2.5 text-xs bg-slate-50/80 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-pastel-400 focus:bg-white transition-all text-slate-800"
                   />
                 </div>
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Mật khẩu mặc định: <code className="font-mono text-pastel-600 font-bold">123456</code>
-                </p>
               </div>
 
               <button

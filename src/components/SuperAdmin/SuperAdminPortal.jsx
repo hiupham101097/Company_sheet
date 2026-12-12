@@ -147,6 +147,7 @@ export function SuperAdminPortal({ currentUser, activeTab: propActiveTab, onNavi
     tax_id: '',
     admin_name: '',
     admin_email: '',
+    admin_password: '',
     admin_phone: '',
     plan_code: 'TRIAL_2M',
     license_status: 'ACTIVE',
@@ -524,6 +525,7 @@ export function SuperAdminPortal({ currentUser, activeTab: propActiveTab, onNavi
         tax_id: '',
         admin_name: '',
         admin_email: '',
+        admin_password: '',
         admin_phone: '',
         plan_code: 'TRIAL_2M',
         license_status: 'ACTIVE',
@@ -3535,6 +3537,22 @@ Trân trọng cảm ơn Quý đối tác đã tin tưởng và đồng hành cù
               />
             </div>
           </div>
+
+          {companyForm.admin_email.trim() && (
+            <label className="block text-xs font-bold text-slate-700">
+              Mật khẩu khởi tạo quản trị viên
+              <input
+                type="password"
+                autoComplete="new-password"
+                minLength={12}
+                maxLength={256}
+                required
+                value={companyForm.admin_password}
+                onChange={(event) => setCompanyForm({ ...companyForm, admin_password: event.target.value })}
+                className="mt-1 w-full rounded-xl border border-pastel-200 bg-slate-50 px-3 py-2"
+              />
+            </label>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>

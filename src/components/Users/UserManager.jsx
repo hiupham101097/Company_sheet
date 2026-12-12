@@ -27,6 +27,8 @@ export function UserManager({
   onOpenUpgrade
 }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [invitation, setInvitation] = useState(null);
+  const [copyMessage, setCopyMessage] = useState('');
   const [editingUser, setEditingUser] = useState(null);
   const [departments, setDepartments] = useState([]);
   const [selectedDept, setSelectedDept] = useState('ALL');
@@ -121,7 +123,9 @@ export function UserManager({
       if (editingUser) {
         await api.updateUser(editingUser.id, formData);
       } else {
-        await api.createUser(formData);
+        const response = await api.createUser(formData);
+        setCopyMessage('');
+        setInvitation(response.data);
       }
       setIsModalOpen(false);
       setEditingUser(null);
@@ -139,6 +143,16 @@ export function UserManager({
         return;
       }
       alert(err.message || 'Lỗi lưu thông tin nhân sự');
+    }
+  };
+
+  const resendInvitation = async (user) => {
+    try {
+      const response = await api.resendInvitation(user.id);
+      setCopyMessage('');
+      setInvitation(response.data);
+    } catch (error) {
+      alert(error.message);
     }
   };
 
@@ -334,16 +348,40 @@ export function UserManager({
                   <Badge variant={roleInfo.variant} className="whitespace-nowrap shrink-0">
                     {roleInfo.label}
                   </Badge>
-                  <span className="text-[11px] font-semibold text-emerald-600 flex items-center gap-1.5 whitespace-nowrap shrink-0">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    <span>Hoạt động</span>
-                  </span>
+                  {user.status === 'INVITED' && userRole === 'ADMIN' ? (
+                    <button type="button" className="text-xs font-semibold text-pastel-700 underline" onClick={() => resendInvitation(user)}>
+                      Cấp lại lời mời
+                    </button>
+                  ) : (
+                    <span className="text-xs font-semibold text-slate-600">
+                      {user.status === 'ACTIVE' ? 'Hoạt động' : user.status === 'INVITED' ? 'Chờ kích hoạt' : 'Đã khóa'}
+                    </span>
+                  )}
                 </div>
               </div>
             );
           })
         )}
       </div>
+
+      <Modal isOpen={Boolean(invitation)} onClose={() => setInvitation(null)} title="Liên kết kích hoạt tài khoản">
+        <div className="space-y-3 text-sm">
+          <p>{invitation?.sent ? 'Đã gửi lời mời qua email.' : 'Gửi liên kết này cho đúng người được mời.'} Liên kết dùng một lần và hết hạn sau 48 giờ.</p>
+          <label className="block">
+            Liên kết lời mời
+            <input readOnly value={invitation?.invitationUrl || ''} className="mt-1 w-full rounded-lg border border-slate-300 p-2" onFocus={(event) => event.target.select()} />
+          </label>
+          <button type="button" className="rounded-lg bg-pastel-700 px-3 py-2 font-semibold text-white" onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(invitation.invitationUrl);
+              setCopyMessage('Đã sao chép liên kết.');
+            } catch {
+              setCopyMessage('Hãy chọn và sao chép liên kết trong ô bên trên.');
+            }
+          }}>Sao chép liên kết</button>
+          <p role="status">{copyMessage}</p>
+        </div>
+      </Modal>
 
       {/* Modal: Thêm / Sửa Nhân Viên & Phòng Ban */}
       <Modal

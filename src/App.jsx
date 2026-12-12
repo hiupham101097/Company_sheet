@@ -23,36 +23,31 @@ import { api } from './services/api';
 import { Loader2 } from 'lucide-react';
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem('currentUser');
-      const u = saved ? JSON.parse(saved) : null;
-      if (u && (u.email?.toLowerCase() === 'adminmanager@gmail.com' || u.role === 'SUPER_ADMIN')) {
-        u.role = 'SUPER_ADMIN';
-        u.company_id = 'SYSTEM';
-        u.company_name = 'Hệ Thống Quản Trị Nền Tảng (Master)';
-      }
-      return u;
-    } catch {
-      return null;
-    }
-  });
+  const [currentUser, setCurrentUser] = useState(null);
+  const [currentTab, setCurrentTab] = useState(() => getTabFromPath());
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [sessionError, setSessionError] = useState('');
+  const [dataError, setDataError] = useState('');
+  const [logoutError, setLogoutError] = useState('');
 
-  const [currentTab, setCurrentTab] = useState(() => {
+  const restoreSession = async () => {
+    setCheckingSession(true);
+    setSessionError('');
     try {
-      const saved = localStorage.getItem('currentUser');
-      const u = saved ? JSON.parse(saved) : null;
-      const isSuper = u && (u.email?.toLowerCase() === 'adminmanager@gmail.com' || u.role === 'SUPER_ADMIN');
-      if (isSuper) {
-        const fromPath = getTabFromPath(window.location.pathname, 'SUPER_ADMIN');
-        return ['overview', 'companies', 'keys', 'plans', 'support-desk', 'announcements', 'revenue', 'settings'].includes(fromPath) ? fromPath : 'overview';
-      }
-
-      return getTabFromPath(window.location.pathname, u?.role);
-    } catch {
-      return 'dashboard';
+      const response = await api.getSession();
+      const user = response.data.user;
+      setCurrentTab(getTabFromPath(window.location.pathname, user.role));
+      setCurrentUser(user);
+    } catch (error) {
+      if (error.status !== 401) setSessionError('Không thể kiểm tra phiên đăng nhập.');
+    } finally {
+      setCheckingSession(false);
     }
-  });
+  };
+
+  useEffect(() => {
+    restoreSession();
+  }, []);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -91,6 +86,11 @@ export default function App() {
     }
     try {
       setLoading(true);
+      setDataError('');
+      const optionalData = (request, fallback) => request.catch((error) => {
+        if (error.status !== 403) throw error;
+        return { data: fallback };
+      });
       const [
         sumRes,
         monRes,
@@ -105,18 +105,18 @@ export default function App() {
         licRes,
         setRes
       ] = await Promise.all([
-        api.getDashboardSummary().catch(() => ({ data: { totalAssets: 0, pendingTasks: 0, urgentReminders: [] } })),
-        api.getMonthlySummary().catch(() => ({ data: {} })),
-        api.getAssets().catch(() => ({ data: [] })),
-        api.getFinance().catch(() => ({ data: [] })),
-        api.getTasks().catch(() => ({ data: [] })),
-        api.getContracts().catch(() => ({ data: [] })),
-        api.getHandovers().catch(() => ({ data: [] })),
-        api.getAttendance().catch(() => ({ data: [] })),
-        api.getAttendanceSummary().catch(() => ({ data: {} })),
-        api.getUsers().catch(() => ({ data: [] })),
-        api.getLicenseStatus().catch(() => ({ success: false, data: { isDemo: true, tier: 'DEMO' } })),
-        api.getSettings().catch(() => ({ success: false, data: { settings: {} } }))
+        api.getDashboardSummary(),
+        optionalData(api.getMonthlySummary(), {}),
+        optionalData(api.getAssets(), []),
+        optionalData(api.getFinance(), []),
+        api.getTasks(),
+        optionalData(api.getContracts(), []),
+        optionalData(api.getHandovers(), []),
+        api.getAttendance(),
+        api.getAttendanceSummary(),
+        api.getUsers(),
+        api.getLicenseStatus(),
+        api.getSettings()
       ]);
 
       setSummaryData(sumRes?.data || { totalAssets: 0, pendingTasks: 0, urgentReminders: [] });
@@ -147,7 +147,12 @@ export default function App() {
         setLicenseInfo(licRes.data);
       }
     } catch (err) {
-      console.error('Lỗi khi tải dữ liệu từ Cloudflare D1:', err);
+      if (err.status === 401) {
+        setCurrentUser(null);
+        setSummaryData(null);
+      } else {
+        setDataError('Không thể đồng bộ dữ liệu. Vui lòng thử lại.');
+      }
     } finally {
       setLoading(false);
     }
@@ -168,8 +173,8 @@ export default function App() {
 
   // Đồng bộ hóa URL Slug, Document Title và Canonical SEO khi chuyển tab
   useEffect(() => {
-    syncTabToUrlAndSeo(currentTab, true, brandName);
-  }, [currentTab, brandName]);
+    if (currentUser) syncTabToUrlAndSeo(currentTab, true, brandName);
+  }, [currentTab, brandName, currentUser]);
 
   // Lắng nghe phím Back / Forward trên trình duyệt
   useEffect(() => {
@@ -182,13 +187,37 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [currentUser, brandName]);
 
-  const handleLogout = () => {
-    localStorage.removeItem('currentUser');
+  const handleLogout = async () => {
+    setLogoutError('');
+    try {
+      await api.logout();
+    } catch (error) {
+      if (error.status !== 401) {
+        setLogoutError('Không thể đăng xuất. Vui lòng thử lại.');
+        return;
+      }
+    }
     setCurrentUser(null);
+    setSummaryData(null);
+    setCompanyName('');
+    setCompanySettings({});
+    setCurrentTab('dashboard');
     syncTabToUrlAndSeo('dashboard', true, 'OMNIASSETS');
   };
 
-  // Nếu chưa đăng nhập -> Hiển thị Màn hình Đăng Nhập
+  if (checkingSession || sessionError) {
+    return (
+      <main className="grid min-h-screen place-items-center text-slate-700">
+        {checkingSession ? <p role="status">Đang kiểm tra phiên đăng nhập…</p> : (
+          <div role="alert">
+            <p>{sessionError}</p>
+            <button type="button" className="mt-2 underline" onClick={restoreSession}>Thử lại</button>
+          </div>
+        )}
+      </main>
+    );
+  }
+
   if (!currentUser) {
     return (
       <Login
@@ -243,18 +272,24 @@ export default function App() {
         />
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto animate-fade-in">
+          {logoutError && <p role="alert" className="mb-4 text-red-700">{logoutError}</p>}
+          {dataError && (
+            <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
+              {dataError} <button type="button" onClick={loadAllData} className="ml-2 font-semibold underline">Thử lại</button>
+            </div>
+          )}
           {currentUser?.role === 'SUPER_ADMIN' ? (
             <SuperAdminPortal
               currentUser={currentUser}
               activeTab={['overview', 'companies', 'keys', 'plans', 'support-desk', 'announcements', 'revenue', 'settings'].includes(currentTab) ? currentTab : 'overview'}
               onNavigateTab={setCurrentTab}
             />
-          ) : loading && !summaryData ? (
+          ) : !summaryData && !dataError ? (
             <div className="h-96 flex flex-col items-center justify-center gap-3 text-slate-400">
               <Loader2 className="w-8 h-8 animate-spin text-pastel-500" />
               <p className="text-xs font-medium">Đang đồng bộ dữ liệu hệ thống...</p>
             </div>
-          ) : (
+          ) : summaryData ? (
             <>
 
               {currentTab === 'dashboard' && (
@@ -374,7 +409,7 @@ export default function App() {
                 />
               )}
             </>
-          )}
+          ) : null}
         </main>
 
         {/* Footer: Thông tin liên hệ & Hỗ trợ khẩn cấp 24/7 */}

@@ -5,13 +5,20 @@
   "type": "module",
   "description": "Hệ thống Quản lý Tài sản, Thiết bị, Doanh thu, Hợp đồng & Chấm công Doanh nghiệp (React + Node.js + Cloudflare D1)",
   "scripts": {
-    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
-    "dev:server": "node --watch server/server.js",
+    "predev": "npm run db:local",
+    "dev": "concurrently --kill-others \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:server": "node server/scripts/devWorker.js",
     "dev:client": "vite",
+    "db:local": "node server/scripts/initLocalD1.js",
+    "db:migrate": "node server/scripts/releaseD1.js apply",
+    "db:verify": "node server/scripts/releaseD1.js verify",
+    "db:reset-password": "node server/scripts/releaseD1.js reset-password",
     "build": "vite build",
+    "test": "node --test",
     "preview": "vite preview",
-    "deploy": "npm run build && wrangler deploy",
-    "start": "node server/server.js"
+    "deploy": "node server/scripts/releaseD1.js verify-release DB && npm run build && wrangler deploy",
+    "prestart": "npm run db:local && npm run build",
+    "start": "npm run dev:server"
   },
   "dependencies": {
     "clsx": "^2.1.1",

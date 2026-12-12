@@ -118,7 +118,7 @@ export function ProfileModal({ isOpen, onClose, currentUser, onUserUpdated }) {
       setMessage({ type: '', text: '' });
 
       // Tải thống kê hoạt động cá nhân
-      api.getProfile(currentUser.id)
+      api.getProfile()
         .then((res) => {
           if (res?.data?.stats) {
             setStats(res.data.stats);
@@ -145,8 +145,8 @@ export function ProfileModal({ isOpen, onClose, currentUser, onUserUpdated }) {
         setMessage({ type: 'error', text: 'Vui lòng nhập mật khẩu hiện tại để xác thực!' });
         return;
       }
-      if (formData.new_password.length < 6) {
-        setMessage({ type: 'error', text: 'Mật khẩu mới phải có tối thiểu 6 ký tự!' });
+      if (formData.new_password.trim().length < 12) {
+        setMessage({ type: 'error', text: 'Mật khẩu mới phải có tối thiểu 12 ký tự!' });
         return;
       }
       if (formData.new_password !== formData.confirm_password) {
@@ -169,7 +169,6 @@ export function ProfileModal({ isOpen, onClose, currentUser, onUserUpdated }) {
 
       if (res.success && res.data?.user) {
         // Cập nhật localStorage
-        localStorage.setItem('currentUser', JSON.stringify(res.data.user));
         if (onUserUpdated) onUserUpdated(res.data.user);
 
         setMessage({
@@ -558,7 +557,7 @@ export function ProfileModal({ isOpen, onClose, currentUser, onUserUpdated }) {
           {activeTab === 'security' && (
             <div className="space-y-4 animate-fade-in">
               <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl text-xs text-purple-900 leading-relaxed">
-                Để bảo vệ an toàn cho tài khoản doanh nghiệp, vui lòng nhập mật khẩu hiện tại trước khi tạo mật khẩu mới. Mật khẩu mới cần tối thiểu 6 ký tự.
+                Để bảo vệ an toàn cho tài khoản doanh nghiệp, vui lòng nhập mật khẩu hiện tại trước khi tạo mật khẩu mới. Mật khẩu mới cần tối thiểu 12 ký tự.
               </div>
 
               <div>
