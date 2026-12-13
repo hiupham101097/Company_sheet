@@ -7,10 +7,7 @@ import {
   ArrowUpRight,
   Clock,
   CheckCircle,
-  FileSpreadsheet,
-  Activity,
-  Layers,
-  Sparkles
+  FileSpreadsheet
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -169,140 +166,121 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
   const revenueGrowth = getRevenueGrowth();
 
   return (
-    <div className="space-y-6">
-      {/* Welcome & System Status Banner */}
-      <div className="p-6 rounded-3xl bg-gradient-to-r from-pastel-600 via-pastel-500 to-pastel-600 text-white shadow-soft-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-md text-[11px] font-semibold text-white inline-flex items-center gap-1.5">
-              <Sparkles size={12} />
-              <span>Hệ thống điều hành doanh nghiệp</span>
-            </span>
-            <span className="text-white/80 text-xs capitalize">• {todayStr}</span>
-          </div>
-          <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
-            Bảng Điều Khiển Tổng Quan
-          </h2>
-          <p className="text-xs sm:text-sm text-pastel-100 mt-1 max-w-xl">
-            Tổng quan vận hành tài sản, tài chính, hợp đồng, tiến độ công việc và nhân sự thời gian thực.
-          </p>
+    <div className="overview-layout space-y-5 sm:space-y-6">
+      <section className="flex flex-wrap items-end justify-between gap-3 border-b border-pastel-200 pb-4">
+        <div className="min-w-0">
+          <p className="text-sm capitalize text-slate-600">{todayStr}</p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Tổng quan</h1>
         </div>
-
-        <button
-          onClick={handleExportQuickReport}
-          className="inline-flex items-center gap-2 px-4 py-2.5 bg-white text-pastel-700 hover:bg-pastel-50 rounded-xl text-xs font-bold shadow-soft hover:shadow-soft-lg transition-all shrink-0"
-        >
-          <FileSpreadsheet size={16} className="text-pastel-600" />
-          <span>Xuất Báo Cáo Excel</span>
+        <button type="button" onClick={handleExportQuickReport}
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-pastel-300 bg-white px-3 text-sm font-semibold text-pastel-700 hover:bg-pastel-50 focus-visible:ring-2 focus-visible:ring-pastel-600">
+          <FileSpreadsheet size={16} aria-hidden="true" />
+          Xuất báo cáo Excel
         </button>
-      </div>
+      </section>
 
-      {/* KPI Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="overview-metrics grid gap-3 sm:gap-4">
         {/* Card 1: Tài sản */}
         {canReadAssets && (
-          <div
-            onClick={() => onNavigate('assets')}
-            className="bg-white p-5 rounded-2xl border border-pastel-200/90 shadow-soft card-hover cursor-pointer group"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+          <article className="relative min-w-0 rounded-xl border border-pastel-200 bg-white p-4 text-left sm:p-5">
+            <button type="button" aria-labelledby="overview-assets" onClick={() => onNavigate('assets')}
+              className="absolute inset-0 z-[1] rounded-xl hover:bg-pastel-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pastel-600" />
+            <div className="flex items-center justify-between gap-2">
+              <span id="overview-assets" className="text-sm font-semibold leading-snug text-slate-600">
                 Tài sản & Thiết bị
               </span>
-              <div className="w-10 h-10 rounded-xl bg-pastel-100 text-pastel-600 flex items-center justify-center group-hover:scale-105 transition-transform">
+              <div className="size-8 shrink-0 rounded-lg bg-pastel-100 text-pastel-600 flex items-center justify-center ">
                 <Laptop size={20} />
               </div>
             </div>
             <div className="mt-3">
-              <h3 className="text-2xl font-bold text-slate-800 tracking-tight">{stats.totalAssets || 0}</h3>
+              <h3 className="break-words text-xl font-bold tabular-nums tracking-tight text-slate-900 sm:text-2xl">{stats.totalAssets || 0}</h3>
               <p className="text-xs text-pastel-600 font-medium mt-1">
                 Đang dùng: <span className="font-semibold text-slate-700">{stats.inUseAssets || 0}</span> • Bảo trì: <span className="font-semibold text-amber-600">{stats.maintenanceAssets || 0}</span>
               </p>
-              <p className="text-[11px] text-slate-400 mt-2">
+              <p className="mt-2 text-xs text-slate-600">
                 Giá trị: <span className="font-semibold text-slate-700">{formatVND(stats.totalAssetValue)}</span>
               </p>
             </div>
-          </div>
+          </article>
         )}
 
         {/* Card 2: Doanh thu */}
         {canReadFinance && (
-          <div
-            onClick={() => onNavigate('finance')}
-            className="bg-white p-5 rounded-2xl border border-pastel-200/90 shadow-soft card-hover cursor-pointer group"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+          <article className="relative min-w-0 rounded-xl border border-pastel-200 bg-white p-4 text-left sm:p-5">
+            <button type="button" aria-labelledby="overview-finance" onClick={() => onNavigate('finance')}
+              className="absolute inset-0 z-[1] rounded-xl hover:bg-pastel-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pastel-600" />
+            <div className="flex items-center justify-between gap-2">
+              <span id="overview-finance" className="text-sm font-semibold leading-snug text-slate-600">
                 Doanh thu ({selectedYear})
               </span>
-              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center group-hover:scale-105 transition-transform">
+              <div className="size-8 shrink-0 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center ">
                 <TrendingUp size={20} />
               </div>
             </div>
             <div className="mt-3">
-              <h3 className="text-2xl font-bold text-slate-800 tracking-tight">{formatVND(selectedRevenue)}</h3>
-              <div className="flex items-center gap-1.5 mt-1 min-h-[20px]">
+              <h3 className="break-words text-xl font-bold tabular-nums tracking-tight text-slate-900 sm:text-2xl">{formatVND(selectedRevenue)}</h3>
+              <div className="mt-1 flex min-h-5 flex-wrap items-center gap-1.5">
                 {revenueGrowth?.type === 'up' && (
                   <>
                     <Badge variant="success">+{revenueGrowth.percent}%</Badge>
-                    <span className="text-xs text-slate-400">so với tháng trước</span>
+                    <span className="text-xs text-slate-600">so với tháng trước</span>
                   </>
                 )}
                 {revenueGrowth?.type === 'down' && (
                   <>
                     <Badge variant="danger">-{revenueGrowth.percent}%</Badge>
-                    <span className="text-xs text-slate-400">so với tháng trước</span>
+                    <span className="text-xs text-slate-600">so với tháng trước</span>
                   </>
                 )}
                 {revenueGrowth?.type === 'new' && (
                   <>
                     <Badge variant="success">Khởi tạo</Badge>
-                    <span className="text-xs text-slate-400">{revenueGrowth.label}</span>
+                    <span className="text-xs text-slate-600">{revenueGrowth.label}</span>
                   </>
                 )}
                 {revenueGrowth?.type === 'year' && (
                   <>
                     <Badge variant="info">Năm {revenueGrowth.year}</Badge>
-                    <span className="text-xs text-slate-400">{revenueGrowth.label}</span>
+                    <span className="text-xs text-slate-600">{revenueGrowth.label}</span>
                   </>
                 )}
                 {revenueGrowth?.type === 'month_empty' && (
-                  <span className="text-xs text-slate-400 flex items-center gap-1.5">
+                  <span className="text-xs text-slate-600 flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
                     {revenueGrowth.label}
                   </span>
                 )}
                 {(!revenueGrowth || revenueGrowth.type === 'empty') && (
-                  <span className="text-xs text-slate-400 flex items-center gap-1.5">
+                  <span className="text-xs text-slate-600 flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-slate-300"></span>
                     {revenueGrowth?.label || `Chưa có dữ liệu năm ${selectedYear}`}
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400 mt-2">
+              <p className="mt-2 text-xs text-slate-600">
                 Lợi nhuận ròng: <span className={`font-semibold ${selectedNetProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{formatVND(selectedNetProfit)}</span>
               </p>
             </div>
-          </div>
+          </article>
         )}
 
         {/* Card 3: Công việc */}
-        <div
-          onClick={() => onNavigate('tasks')}
-          className="bg-white p-5 rounded-2xl border border-pastel-200/90 shadow-soft card-hover cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+        <article className="relative min-w-0 rounded-xl border border-pastel-200 bg-white p-4 text-left sm:p-5">
+          <button type="button" aria-labelledby="overview-tasks" onClick={() => onNavigate('tasks')}
+            className="absolute inset-0 z-[1] rounded-xl hover:bg-pastel-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pastel-600" />
+          <div className="flex items-center justify-between gap-2">
+            <span id="overview-tasks" className="text-sm font-semibold leading-snug text-slate-600">
               Công việc & Nhắc hạn
             </span>
-            <div className={`w-10 h-10 rounded-xl flex items-center justify-center group-hover:scale-105 transition-transform ${stats.overdueTasksCount > 0 ? 'bg-rose-50 text-rose-600' : 'bg-pastel-100 text-pastel-600'
+            <div className={`size-8 shrink-0 rounded-lg flex items-center justify-center  ${stats.overdueTasksCount > 0 ? 'bg-rose-50 text-rose-600' : 'bg-pastel-100 text-pastel-600'
               }`}>
               <AlertCircle size={20} />
             </div>
           </div>
           <div className="mt-3">
-            <h3 className="text-2xl font-bold text-slate-800 tracking-tight">{stats.pendingTasksCount || 0}</h3>
-            <div className="flex items-center gap-2 mt-1">
+            <h3 className="break-words text-xl font-bold tabular-nums tracking-tight text-slate-900 sm:text-2xl">{stats.pendingTasksCount || 0}</h3>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
               {stats.overdueTasksCount > 0 ? (
                 <Badge variant="danger">{stats.overdueTasksCount} quá hạn</Badge>
               ) : (
@@ -310,54 +288,49 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
               )}
               <span className="text-xs text-slate-500">{stats.upcomingTasksCount || 0} sắp tới hạn</span>
             </div>
-            <p className="text-[11px] text-pastel-600 font-medium mt-2 group-hover:underline">Xem bảng phân công nhiệm vụ →</p>
+            <p className="mt-2 text-xs font-medium text-pastel-700">Xem bảng phân công nhiệm vụ →</p>
           </div>
-        </div>
+        </article>
 
         {/* Card 4: Hợp đồng */}
         {canReadContracts && (
-          <div
-            onClick={() => onNavigate('contracts')}
-            className="bg-white p-5 rounded-2xl border border-pastel-200/90 shadow-soft card-hover cursor-pointer group"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+          <article className="relative min-w-0 rounded-xl border border-pastel-200 bg-white p-4 text-left sm:p-5">
+            <button type="button" aria-labelledby="overview-contracts" onClick={() => onNavigate('contracts')}
+              className="absolute inset-0 z-[1] rounded-xl hover:bg-pastel-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pastel-600" />
+            <div className="flex items-center justify-between gap-2">
+              <span id="overview-contracts" className="text-sm font-semibold leading-snug text-slate-600">
                 Hợp đồng & Vận hành
               </span>
-              <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center group-hover:scale-105 transition-transform">
+              <div className="size-8 shrink-0 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center ">
                 <CalendarCheck size={20} />
               </div>
             </div>
             <div className="mt-3">
-              <h3 className="text-2xl font-bold text-slate-800 tracking-tight">{stats.activeContractsCount || 0}</h3>
+              <h3 className="break-words text-xl font-bold tabular-nums tracking-tight text-slate-900 sm:text-2xl">{stats.activeContractsCount || 0}</h3>
               <p className="text-xs text-sky-600 font-medium mt-1">
                 Hợp đồng đang hiệu lực
               </p>
-              <p className="text-[11px] text-slate-400 mt-2">
+              <p className="mt-2 text-xs text-slate-600">
                 Quy mô nhân sự: <span className="font-semibold text-slate-700">{stats.totalUsersCount || 0} thành viên</span>
               </p>
             </div>
-          </div>
+          </article>
         )}
-
       </div>
 
       {/* Main Content: Chart & Reminders Section */}
-      <div className={`grid grid-cols-1 gap-6 ${canReadFinance ? "lg:grid-cols-3" : ""}`}>
+      <div className={`grid min-w-0 grid-cols-1 items-start gap-4 sm:gap-5 ${canReadFinance ? 'overview-detail-with-chart' : ''}`}>
         {/* Left 2 Cols: Revenue Trend Chart */}
         {canReadFinance && (
-          <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-pastel-200/80 shadow-soft flex flex-col justify-between">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-6">
+          <div className="min-w-0 rounded-xl border border-pastel-200 bg-white p-4 sm:p-5">
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="text-sm font-bold text-slate-800 tracking-tight flex items-center gap-2">
-                  <Activity size={16} className="text-pastel-600 shrink-0" />
-                  <span>Biểu Đồ Doanh Thu & Chi Phí Doanh Nghiệp ({selectedYear})</span>
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Thống kê theo từng tháng • {yearTxCount} giao dịch năm {selectedYear}
+                <h2 className="text-base font-bold tracking-tight text-slate-900">Doanh thu và chi phí</h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {yearTxCount} giao dịch trong năm {selectedYear}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 text-xs font-semibold shrink-0">
+              <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
                 <div className="flex items-center gap-3">
                   <div className="flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-full bg-pastel-500"></span>
@@ -373,7 +346,7 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
                   aria-label="Chọn năm biểu đồ doanh thu và chi phí"
                   value={selectedYear}
                   onChange={(e) => setSelectedYear(Number(e.target.value))}
-                  className="px-3 py-1.5 text-xs font-bold bg-pastel-50/80 border border-pastel-200 text-slate-700 rounded-xl outline-none focus:ring-2 focus:ring-pastel-400 cursor-pointer shadow-xs"
+                  className="min-h-9 rounded-lg border border-pastel-200 bg-white px-2.5 text-sm font-semibold text-slate-700 focus-visible:ring-2 focus-visible:ring-pastel-600"
                 >
                   {availableYears.map((yr) => (
                     <option key={yr} value={yr}>
@@ -384,7 +357,7 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
               </div>
             </div>
 
-            <div className="h-72 w-full">
+            <div className="h-56 w-full min-w-0 sm:h-72">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={chartData}>
                   <defs>
@@ -398,9 +371,10 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                  <XAxis dataKey="month" stroke="#94A3B8" fontSize={11} tickLine={false} />
+                  <XAxis dataKey="month" stroke="#64748B" fontSize={11} minTickGap={12} tickLine={false} />
                   <YAxis
-                    stroke="#94A3B8"
+                    stroke="#64748B"
+                    width={48}
                     fontSize={11}
                     tickLine={false}
                     tickFormatter={(val) => `${(val / 1000000).toFixed(0)}Tr`}
@@ -422,6 +396,7 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
                     name="Doanh thu"
                     stroke="#4E9F8E"
                     strokeWidth={2.5}
+                    isAnimationActive={false}
                     fillOpacity={1}
                     fill="url(#colorRev)"
                   />
@@ -431,6 +406,7 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
                     name="Chi phí"
                     stroke="#FB7185"
                     strokeWidth={2}
+                    isAnimationActive={false}
                     fillOpacity={1}
                     fill="url(#colorExp)"
                   />
@@ -441,39 +417,39 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
         )}
 
         {/* Right 1 Col: Urgent Reminders */}
-        <div className="bg-white p-6 rounded-3xl border border-pastel-200/80 shadow-soft flex flex-col justify-between">
+        <div className="min-w-0 rounded-xl border border-pastel-200 bg-white p-4 sm:p-5">
           <div>
             <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 flex-wrap gap-2">
               <div>
-                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
                   <Clock size={16} className="text-pastel-600" />
-                  <span>Nhắc Hạn Trọng Tâm</span>
-                </h3>
-                <span className="text-[10px] text-pastel-700 font-semibold bg-pastel-50 px-2 py-0.5 rounded-full border border-pastel-200/70 inline-block mt-1">
-                  ⏱ Làm mới 06:00 AM mỗi ngày
+                  <span>Nhắc hạn</span>
+                </h2>
+                <span className="mt-1 inline-block text-xs text-slate-600">
+                  Làm mới lúc 06:00 mỗi ngày
                 </span>
               </div>
               <button
                 onClick={() => onNavigate('tasks')}
-                className="text-xs text-pastel-700 hover:text-pastel-800 font-bold transition-colors"
+                className="min-h-9 rounded-md text-sm font-semibold text-pastel-700 hover:underline focus-visible:ring-2 focus-visible:ring-pastel-600"
               >
                 Xem tất cả →
               </button>
             </div>
 
-            <div className="mt-4 space-y-2.5 max-h-72 overflow-y-auto pr-1">
+            <div className="mt-3 divide-y divide-pastel-100">
               {reminders.length === 0 ? (
                 <div className="text-center py-10">
                   <CheckCircle size={36} className="mx-auto text-emerald-400" />
                   <p className="text-xs font-semibold text-slate-700 mt-2">Mọi công việc đều đúng tiến độ!</p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">Không có việc hoặc hợp đồng quá hạn</p>
+                  <p className="text-xs text-slate-600 mt-0.5">Không có việc hoặc hợp đồng quá hạn</p>
                 </div>
               ) : (
                 reminders.slice(0, 5).map((item) => (
-                  <div
+                  <button type="button"
                     key={item.id}
                     onClick={() => onNavigate(item.id.startsWith('ctr_') ? 'contracts' : 'tasks')}
-                    className="p-3 rounded-2xl bg-pastel-50/60 border border-pastel-200/70 hover:border-pastel-400 card-hover cursor-pointer text-left"
+                    className="block w-full rounded-md px-2 py-3 text-left hover:bg-pastel-50 focus-visible:ring-2 focus-visible:ring-pastel-600"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <p className="text-xs font-semibold text-slate-800 line-clamp-2 leading-relaxed">
@@ -486,10 +462,10 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
                         {item.level === 'danger' ? 'Quá hạn' : 'Sắp tới'}
                       </Badge>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-1 font-mono">
+                    <p className="text-xs text-slate-600 mt-1 font-mono">
                       Hạn xử lý: {formatDateVN(item.date)}
                     </p>
-                  </div>
+                  </button>
                 ))
               )}
             </div>

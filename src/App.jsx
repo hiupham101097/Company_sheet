@@ -59,7 +59,7 @@ export default function App() {
   const [isZaloModalOpen, setIsZaloModalOpen] = useState(false);
 
   const handleOpenUpgrade = (reason = '') => {
-    setUpgradeTriggerReason(reason);
+    setUpgradeTriggerReason(typeof reason === 'string' ? reason : '');
     setIsUpgradeModalOpen(true);
   };
 
@@ -273,9 +273,12 @@ export default function App() {
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto animate-fade-in">
           {currentUser.company_id === 'comp_public_demo' && (
-            <p role="status" className="mb-4 rounded-lg bg-pastel-50 px-3 py-2 text-sm text-slate-700">
-              Bạn đang xem dữ liệu mẫu. Đăng ký doanh nghiệp để lưu thay đổi.
-            </p>
+            <aside aria-label="Phiên trải nghiệm" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-pastel-50 px-3 py-2 text-sm text-slate-700">
+              <p>Bạn đang trong bản demo. Đăng nhập tài khoản công ty để xem dữ liệu của bạn.</p>
+              <button type="button" onClick={handleLogout} className="rounded-md px-2 py-1 font-semibold text-pastel-700 underline focus-visible:ring-2 focus-visible:ring-pastel-600">
+                Thoát demo và đăng nhập
+              </button>
+            </aside>
           )}
           {logoutError && <p role="alert" className="mb-4 text-red-700">{logoutError}</p>}
           {dataError && (

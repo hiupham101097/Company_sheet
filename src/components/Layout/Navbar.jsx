@@ -149,12 +149,18 @@ export function Navbar({
   };
 
   return (
-    <header className="h-16 bg-white/95 backdrop-blur-md border-b border-pastel-200/80 sticky top-0 z-20 px-4 sm:px-6 flex items-center justify-between shadow-xs">
+    <header className={`sticky top-0 flex h-16 min-w-0 items-center justify-between gap-1.5 border-b border-pastel-200 bg-white px-2 sm:gap-3 sm:px-4 xl:px-6 ${showNotifications || showSettingsMenu ? 'z-[45]' : 'z-20'}`}>
       {/* Left: Mobile Menu Toggle & Brand */}
       <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 pr-2">
         <button
-          onClick={onToggleSidebar}
-          className="p-2 rounded-xl text-slate-600 hover:text-pastel-700 hover:bg-pastel-50 transition-colors lg:hidden shrink-0"
+          type="button"
+          aria-label="Mở menu điều hướng"
+          onClick={() => {
+            setShowNotifications(false);
+            setShowSettingsMenu(false);
+            onToggleSidebar();
+          }}
+          className="grid size-10 shrink-0 place-items-center rounded-lg text-slate-700 hover:bg-pastel-50 focus-visible:ring-2 focus-visible:ring-pastel-600 lg:hidden"
           title="Mở menu"
         >
           <Menu size={20} />
@@ -166,11 +172,11 @@ export function Navbar({
           const shortName = getShortBrandName(resolvedBrand);
 
           return (
-            <div className="flex items-center gap-1.5 lg:hidden shrink-0 max-w-[140px]">
+            <div className="flex min-w-0 items-center gap-1.5 lg:hidden">
               <img src="/logo.png" alt={resolvedBrand} className="w-7 h-7 object-contain rounded-lg shrink-0" />
               <span
                 title={resolvedBrand}
-                className="text-xs font-black tracking-tight text-slate-800 hidden xs:inline sm:inline truncate"
+                className="hidden max-w-32 truncate text-xs font-bold text-slate-800 md:inline"
               >
                 {shortName}
               </span>
@@ -179,10 +185,11 @@ export function Navbar({
         })()}
 
         {/* Search Input - Hidden on mobile, visible on tablet/desktop */}
-        <div className="hidden sm:block relative w-full max-w-xs md:max-w-md">
+        <div className="relative hidden min-w-0 w-full max-w-md md:block">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
           <input
             type="text"
+            aria-label="Tìm tài sản, hợp đồng, nhân sự"
             placeholder="Tìm tài sản, hợp đồng, nhân sự..."
             className="w-full pl-9 pr-4 py-2 text-xs bg-pastel-50/70 border border-pastel-200/90 rounded-xl focus:outline-none focus:ring-2 focus:ring-pastel-400 focus:bg-white transition-all text-slate-700 placeholder-slate-400 font-medium"
           />
@@ -190,7 +197,7 @@ export function Navbar({
       </div>
 
       {/* Right Action buttons */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+      <div className="flex shrink-0 items-center gap-1 sm:gap-2">
         {/* Quick Check-in/Check-out Buttons with Strict Daily State (Only for Tenant Staff/Admin, not Super Admin) */}
         {currentUser?.role !== 'SUPER_ADMIN' && (
           isCheckedOut ? (
@@ -239,7 +246,7 @@ export function Navbar({
         {/* License Status Badge / Master Badge */}
         {currentUser?.role === 'SUPER_ADMIN' ? (
           <div
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-purple-100 text-purple-800 border border-purple-200 text-xs font-bold shadow-xs select-none"
+            className="navbar-license flex min-h-8 items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-purple-100 text-purple-800 border border-purple-200 text-xs font-bold shadow-xs select-none"
             title="Tài khoản Master Quản Trị Nền Tảng Tối Cao"
           >
             <Crown size={14} className="text-purple-600 shrink-0" />
@@ -249,7 +256,7 @@ export function Navbar({
           <button
             type="button"
             onClick={onOpenUpgrade}
-            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50 hover:from-amber-100 hover:to-orange-100 text-amber-900 border border-amber-300 text-xs font-bold shadow-xs transition select-none cursor-pointer"
+            className="navbar-license flex min-h-8 items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50 hover:from-amber-100 hover:to-orange-100 text-amber-900 border border-amber-300 text-xs font-bold shadow-xs transition select-none cursor-pointer"
             title={`Bạn đang dùng bản dùng thử miễn phí 60 ngày (Chưa Mua Gói). Hạn dùng đến: ${licenseInfo?.expire_date || '60 ngày'}. Bấm để xem thông tin hoặc mua bản quyền.`}
           >
             <Zap size={13} className="text-amber-500 fill-amber-500 shrink-0" />
@@ -264,7 +271,7 @@ export function Navbar({
           <button
             type="button"
             onClick={onOpenUpgrade}
-            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-xs font-bold shadow-xs transition select-none cursor-pointer"
+            className="navbar-license flex min-h-8 items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-xs font-bold shadow-xs transition select-none cursor-pointer"
             title={`ĐÃ MUA BẢN QUYỀN GÓI 1 NĂM - Hạn dùng đến: ${licenseInfo?.expire_date || 'N/A'}`}
           >
             <ShieldCheck size={13} className="text-indigo-600 shrink-0" />
@@ -279,7 +286,7 @@ export function Navbar({
           <button
             type="button"
             onClick={onOpenUpgrade}
-            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-bold shadow-xs transition select-none cursor-pointer"
+            className="navbar-license flex min-h-8 items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-bold shadow-xs transition select-none cursor-pointer"
             title={`ĐÃ MUA BẢN QUYỀN GÓI 2 NĂM - Hạn dùng đến: ${licenseInfo?.expire_date || 'N/A'}`}
           >
             <ShieldCheck size={13} className="text-blue-600 shrink-0" />
@@ -294,7 +301,7 @@ export function Navbar({
           <button
             type="button"
             onClick={onOpenUpgrade}
-            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 text-xs font-bold shadow-xs transition select-none cursor-pointer"
+            className="navbar-license flex min-h-8 items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 text-xs font-bold shadow-xs transition select-none cursor-pointer"
             title="Gói cước đã hết hạn (Chưa thanh toán gia hạn) - Bấm để mua gói ngay"
           >
             <AlertTriangle size={13} className="text-rose-500 shrink-0" />
@@ -304,7 +311,7 @@ export function Navbar({
           <button
             type="button"
             onClick={onOpenUpgrade}
-            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold shadow-xs transition select-none cursor-pointer"
+            className="navbar-license flex min-h-8 items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold shadow-xs transition select-none cursor-pointer"
             title="ĐÃ MUA BẢN QUYỀN VĨNH VIỄN TRỌN ĐỜI"
           >
             <Crown size={13} className="text-amber-500 shrink-0" />
@@ -332,7 +339,7 @@ export function Navbar({
 
           {/* Quick Settings Dropdown Menu */}
           {showSettingsMenu && (
-            <div className="absolute right-0 mt-2 w-72 sm:w-80 min-w-[280px] sm:min-w-[320px] max-w-[calc(100vw-1.5rem)] bg-white rounded-2xl shadow-soft-lg border border-pastel-200 py-2 z-50 animate-scale-in">
+            <div className="fixed inset-x-2 top-16 z-50 mt-2 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl border border-pastel-200 bg-white py-2 shadow-soft-lg md:absolute md:inset-x-auto md:right-0 md:top-auto md:w-80">
               <div className="px-4 py-2.5 border-b border-slate-100 bg-pastel-50/50">
                 <span className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                   <Settings size={13} className="text-pastel-600" />
@@ -481,7 +488,7 @@ export function Navbar({
 
           {/* Notifications Dropdown */}
           {showNotifications && (
-            <div className="absolute right-0 mt-2 w-80 sm:w-96 min-w-[320px] sm:min-w-[380px] max-w-[calc(100vw-1.5rem)] bg-white rounded-2xl shadow-soft-lg border border-pastel-200 py-2 z-50 animate-scale-in">
+            <div className="fixed inset-x-2 top-16 z-50 mt-2 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl border border-pastel-200 bg-white py-2 shadow-soft-lg md:absolute md:inset-x-auto md:right-0 md:top-auto md:w-96">
               <div className="px-4 py-2.5 border-b border-slate-100 bg-pastel-50/50">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-800 uppercase tracking-wider whitespace-nowrap">

@@ -122,8 +122,8 @@ export function Sidebar({
 
       {/* Sidebar Drawer */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-50 lg:z-30 w-64 bg-white border-r border-pastel-200/80 flex flex-col h-screen select-none shadow-soft transition-transform duration-250 ease-out lg:translate-x-0 ${
-          isOpen ? 'translate-x-0' : '-translate-x-full'
+        className={`fixed left-0 top-0 z-50 flex h-dvh w-64 max-w-[calc(100vw-2rem)] shrink-0 flex-col overflow-y-auto overscroll-contain border-r border-pastel-200 bg-white transition-transform ease-out motion-reduce:transition-none lg:visible lg:sticky lg:z-30 lg:translate-x-0 ${
+          isOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'
         }`}
       >
         {/* Brand Header */}
@@ -131,19 +131,19 @@ export function Sidebar({
           const resolvedBrand = brandName || getBrandDisplayName({ licenseInfo, companyName });
 
           return (
-            <div className="h-16 flex items-center justify-between px-6 border-b border-pastel-100 bg-gradient-to-r from-pastel-50/70 to-white">
+            <div className="sticky top-0 z-10 flex h-16 shrink-0 items-center justify-between border-b border-pastel-100 bg-white px-4">
               <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
                 <div className="w-10 h-10 rounded-xl bg-white border border-pastel-200/90 p-1 flex items-center justify-center shadow-soft shrink-0">
                   <img src="/logo.png" alt={resolvedBrand} className="w-full h-full object-contain" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <h1
+                    <p
                       title={resolvedBrand}
                       className="text-sm font-bold tracking-tight text-slate-800 leading-tight truncate"
                     >
                       {resolvedBrand}
-                    </h1>
+                    </p>
                   </div>
                   <p className="text-[10px] text-pastel-600 font-bold uppercase tracking-wider truncate">
                     {userRole === 'SUPER_ADMIN' ? 'Quản Trị Nền Tảng (Tổng)' : userRole === 'ADMIN' ? 'Quản Trị Viên' : userRole === 'MANAGER' ? 'Quản Lý Cấp Cao' : 'Nhân Viên'}
@@ -153,8 +153,10 @@ export function Sidebar({
 
               {/* Mobile Close Button */}
               <button
+                type="button"
+                aria-label="Đóng menu điều hướng"
                 onClick={onClose}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 lg:hidden shrink-0"
+                className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-pastel-600 lg:hidden"
               >
                 <X size={18} />
               </button>
@@ -163,7 +165,7 @@ export function Sidebar({
         })()}
 
         {/* Navigation Links */}
-        <div className="flex-1 py-4 px-3 space-y-1 overflow-y-auto">
+        <nav aria-label="Điều hướng chính" className="grow shrink-0 space-y-1 px-3 py-3">
           <div className="px-3 pb-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
             {userRole === 'SUPER_ADMIN' ? 'Quản Trị Nền Tảng (Master)' : 'Menu Điều Hành'}
           </div>
@@ -175,17 +177,19 @@ export function Sidebar({
             return (
               <button
                 key={item.id}
+                type="button"
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => handleSelectTab(item.id)}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all group ${
+                className={`group flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-pastel-600 ${
                   isActive
-                    ? 'bg-pastel-500 text-white shadow-soft'
+                    ? 'bg-pastel-100 text-pastel-700'
                     : 'text-slate-600 hover:bg-pastel-50/90 hover:text-pastel-700'
                 }`}
               >
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 items-center gap-2.5">
                   <Icon
                     size={17}
-                    className={isActive ? 'text-white' : 'text-slate-400 group-hover:text-pastel-600 transition-colors'}
+                    className={isActive ? 'shrink-0 text-pastel-700' : 'shrink-0 text-slate-500 group-hover:text-pastel-600 transition-colors'}
                   />
                   <span>{item.label}</span>
                 </div>
@@ -210,10 +214,10 @@ export function Sidebar({
               </button>
             );
           })}
-        </div>
+        </nav>
 
         {/* License Status Card in Sidebar */}
-        <div className="px-3 pt-2">
+        <div className="shrink-0 px-3 pt-2">
           {userRole === 'SUPER_ADMIN' ? (
             <div className="p-3 rounded-2xl bg-gradient-to-br from-purple-900 via-indigo-900 to-slate-900 border border-purple-500/30 text-white shadow-soft">
               <div className="flex items-center gap-2.5">
@@ -332,7 +336,7 @@ export function Sidebar({
         </div>
 
         {/* User Personal Profile Quick Button */}
-        <div className="p-3 border-t border-pastel-100 bg-surface-subtle/30 space-y-2">
+        <div className="shrink-0 space-y-2 border-t border-pastel-100 p-3">
           <button
             onClick={() => {
               if (onOpenProfile) onOpenProfile();

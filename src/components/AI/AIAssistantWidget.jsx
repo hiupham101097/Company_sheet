@@ -234,7 +234,7 @@ export function AIAssistantWidget({
     <>
       {/* ================= 1. FLOATING COLLAPSED WIDGET (DẤU NỔI GÓC PHẢI) ================= */}
       {!isOpen && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-end gap-3 select-none">
+        <div className="fixed bottom-4 right-4 z-10 flex select-none items-end gap-3 sm:bottom-6 sm:right-6">
           {/* Friendly Greeting Speech Bubble */}
           {showTooltip && (
             <div className="hidden sm:flex items-center gap-2 px-4 py-2.5 bg-white text-slate-800 rounded-2xl shadow-soft-lg border border-pastel-200/90 text-xs font-semibold animate-fade-in relative max-w-xs">
@@ -290,7 +290,7 @@ export function AIAssistantWidget({
 
       {/* ================= 2. POPUP CHAT BOX WITH MASCOT BESIDE (Ô POPUP CHAT) ================= */}
       {isOpen && (
-        <div className="fixed bottom-4 sm:bottom-6 right-4 sm:right-6 z-50 flex items-end animate-scale-in">
+        <div className="fixed bottom-4 right-4 z-40 flex items-end sm:bottom-6 sm:right-6 motion-safe:animate-scale-in">
           
           {/* Mascot companion perched BESIDE the chat popup on the left (outside overflow-hidden) */}
           <div className="hidden lg:flex flex-col items-center mr-3 mb-2 pointer-events-none drop-shadow-2xl z-10 animate-float-mascot shrink-0">

@@ -227,6 +227,30 @@ body:has(dialog[open]) {
   overflow: hidden;
 }
 
+.overview-layout {
+  container: overview / inline-size;
+}
+
+.overview-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(13rem, calc((100% - 1rem) / 2))), 1fr));
+}
+
+@container overview (min-width: 56rem) {
+  .overview-metrics {
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  }
+
+  .overview-detail-with-chart {
+    grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+  }
+}
+
+@media (max-width: 639px) {
+  .navbar-license > span {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   dialog [class*="animate-"] {
     animation: none;
