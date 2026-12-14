@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   MessageSquare,
+  X,
   Send,
   Sparkles,
   RotateCcw,
@@ -29,6 +30,7 @@ export function AIAssistantWidget({
   }
 
   const [isOpen, setIsOpen] = useState(false);
+  const [showTooltip, setShowTooltip] = useState(true);
   const [inputMessage, setInputMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [chatError, setChatError] = useState('');
@@ -66,6 +68,11 @@ export function AIAssistantWidget({
     }
     wasOpen.current = isOpen;
   }, [messages, isOpen]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setShowTooltip(false), 12000);
+    return () => clearTimeout(timer);
+  }, []);
 
   const handleSendMessage = async (textToSend) => {
     const query = (textToSend || inputMessage).trim();
@@ -159,18 +166,59 @@ export function AIAssistantWidget({
     <>
       {/* ================= 1. FLOATING COLLAPSED WIDGET (DẤU NỔI GÓC PHẢI) ================= */}
       {!isOpen && (
-        <button
-          ref={launcherRef}
-          type="button"
-          onClick={() => setIsOpen(true)}
-          aria-label="Mở Trợ lý AI OMNI-Bot"
-          aria-controls="workspace-chat-panel"
-          title="Mở Trợ lý AI OMNI-Bot"
-          className="fixed bottom-3 right-3 z-10 flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full border border-pastel-300 bg-white px-2 text-pastel-700 shadow-soft transition-colors hover:bg-pastel-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pastel-600 motion-reduce:transition-none sm:bottom-6 sm:right-6 sm:px-3"
-        >
-          <img src="/mascot.png" alt="" className="size-7 object-contain" />
-          <span className="hidden text-xs font-semibold sm:inline">Trợ lý AI</span>
-        </button>
+        <div className="fixed bottom-4 right-4 z-10 flex select-none items-end gap-3 sm:bottom-6 sm:right-6">
+          {/* Friendly Greeting Speech Bubble */}
+          {showTooltip && (
+            <div className="hidden sm:flex items-center gap-2 px-4 py-2.5 bg-white text-slate-800 rounded-2xl shadow-soft-lg border border-pastel-200/90 text-xs font-semibold motion-safe:animate-fade-in relative max-w-xs">
+              <span>Xin chào! Mình là OMNI-Bot, cần trợ giúp gì cứ hỏi mình nhé ✨</span>
+              <button
+                type="button"
+                onClick={() => setShowTooltip(false)}
+                className="text-slate-400 hover:text-slate-600 p-0.5"
+                title="Đóng lời chào"
+              >
+                <X size={13} />
+              </button>
+              {/* Tooltip triangle tail */}
+              <div className="absolute right-[-6px] bottom-4 w-3 h-3 bg-white border-r border-b border-pastel-200/90 rotate-[-45deg]" />
+            </div>
+          )}
+
+          {/* Floating Mascot Trigger Button */}
+          <button
+            ref={launcherRef}
+            type="button"
+            aria-controls="workspace-chat-panel"
+            onClick={() => {
+              setIsOpen(true);
+              setShowTooltip(false);
+            }}
+            className="group relative flex items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-pastel-600 motion-safe:transition-transform motion-safe:duration-300 motion-safe:hover:scale-105 motion-safe:active:scale-95"
+            title="Mở Trợ lý AI OMNI-Bot"
+          >
+            {/* Glowing animated background aura */}
+            <div className="absolute inset-0 rounded-full bg-pastel-400/30 blur-md group-hover:bg-pastel-400/50 transition-colors motion-safe:animate-pulse" />
+
+            {/* Mascot Image with floating animation */}
+            <div className="relative w-16 h-16 sm:w-20 sm:h-20 animate-float-mascot drop-shadow-xl flex items-center justify-center">
+              <img
+                src="/mascot.png"
+                alt=""
+                className="w-full h-full object-contain filter drop-shadow-md"
+              />
+            </div>
+
+            {/* Online Status Badge */}
+            <span className="absolute bottom-0 right-1 w-4 h-4 rounded-full bg-emerald-500 ring-2 ring-white flex items-center justify-center shadow-xs">
+              <span className="w-2 h-2 rounded-full bg-white motion-safe:animate-ping opacity-75" />
+            </span>
+
+            {/* Mini Label badge */}
+            <span className="absolute -bottom-2 bg-pastel-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-soft whitespace-nowrap">
+              Trợ lý AI
+            </span>
+          </button>
+        </div>
       )}
 
       {/* ================= 2. POPUP CHAT BOX WITH MASCOT BESIDE (Ô POPUP CHAT) ================= */}
@@ -188,7 +236,7 @@ export function AIAssistantWidget({
         >
           
           {/* Mascot companion perched BESIDE the chat popup on the left (outside overflow-hidden) */}
-          <div className="hidden lg:flex flex-col items-center mr-3 mb-2 pointer-events-none drop-shadow-2xl z-10 shrink-0">
+          <div className="hidden lg:flex flex-col items-center mr-3 mb-2 pointer-events-none drop-shadow-2xl z-10 animate-float-mascot shrink-0">
             <div className="w-20 h-24 xl:w-24 xl:h-28">
               <img
                 src="/mascot.png"

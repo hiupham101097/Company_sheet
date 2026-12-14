@@ -266,6 +266,19 @@ body:has(dialog[open]) {
   transition-delay: 0s;
 }
 
+@keyframes floatMascot {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-8px) rotate(1.5deg);
+  }
+}
+
+.animate-float-mascot {
+  animation: floatMascot 3.2s ease-in-out infinite;
+}
+
 .workspace-chat {
   --popover-offset: 12px;
 }
@@ -498,6 +511,7 @@ body:has(dialog[open]) {
     scroll-behavior: auto;
   }
 
+  .animate-float-mascot,
   .workspace-view,
   .overview-state-change,
   .overview-chart-change,
