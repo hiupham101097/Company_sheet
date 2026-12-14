@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getTodayFinanceDate } from '../../utils/financeHelper';
-import { createPortal } from 'react-dom';
+import { Modal } from '../Common/Modal';
 import {
   Bell,
   CheckCircle2,
@@ -13,7 +13,6 @@ import {
   Zap,
   ShieldCheck,
   RotateCw,
-  X,
   ChevronRight,
   Key,
   User,
@@ -59,12 +58,21 @@ export function Navbar({
   const [showNotifications, setShowNotifications] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [selectedReminder, setSelectedReminder] = useState(null);
+  const [isReminderOpen, setIsReminderOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
   const [isRefreshingReminders, setIsRefreshingReminders] = useState(false);
 
   const settingsRef = useRef(null);
   const notificationRef = useRef(null);
+  const notificationTriggerRef = useRef(null);
+  const closeReminder = () => setIsReminderOpen(false);
+
+  const openReminder = (item) => {
+    setCopiedKey(false);
+    setSelectedReminder(item);
+    setIsReminderOpen(true);
+  };
 
   const handlePopoverEscape = (event) => {
     if (event.key !== 'Escape' || (!showSettingsMenu && !showNotifications)) return;
@@ -77,9 +85,7 @@ export function Navbar({
   // Tự động kiểm tra và đẩy việc khẩn cấp / quá hạn ra khay máy tính nếu được cho phép
   useEffect(() => {
     if (urgentReminders && urgentReminders.length > 0) {
-      checkAndNotifyUrgentReminders(urgentReminders, (item) => {
-        setSelectedReminder(item);
-      });
+      checkAndNotifyUrgentReminders(urgentReminders, openReminder);
     }
   }, [urgentReminders]);
 
@@ -170,7 +176,7 @@ export function Navbar({
   };
 
   return (
-    <header onKeyDown={handlePopoverEscape} className={`sticky top-0 flex h-16 min-w-0 items-center justify-between gap-1.5 border-b border-pastel-200 bg-white px-2 sm:gap-3 sm:px-4 xl:px-6 ${showNotifications || showSettingsMenu ? 'z-[45]' : 'z-20'}`}>
+    <header onKeyDown={handlePopoverEscape} data-popover-open={showNotifications || showSettingsMenu} className="workspace-header sticky top-0 flex h-16 min-w-0 items-center justify-between gap-1.5 border-b border-pastel-200 bg-white px-2 sm:gap-3 sm:px-4 xl:px-6">
       {/* Left: Mobile Menu Toggle & Brand */}
       <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 pr-2">
         <button
@@ -491,6 +497,7 @@ export function Navbar({
           <button
             type="button"
             aria-expanded={showNotifications}
+            ref={notificationTriggerRef}
             aria-controls="workspace-notifications-popover"
             onClick={() => {
               setShowNotifications(!showNotifications);
@@ -551,7 +558,8 @@ export function Navbar({
                       type="button"
                       key={item.id}
                       onClick={() => {
-                        setSelectedReminder(item);
+                        notificationTriggerRef.current?.focus({ preventScroll: true });
+                        openReminder(item);
                         setShowNotifications(false);
                       }}
                       className="w-full text-left p-3.5 hover:bg-pastel-50/70 transition-colors flex items-start gap-3 cursor-pointer group"
@@ -604,45 +612,11 @@ export function Navbar({
             </div>
         </div>
 
-        {/* Modal Chi Tiết Thông Báo Khi Người Dùng Nhấp Vào (Render qua Portal vào document.body) */}
-        {selectedReminder && typeof document !== 'undefined' && createPortal(
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
-            <div className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col animate-scale-in">
-              {/* Header Modal */}
-              <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-gradient-to-r from-slate-50 to-pastel-50/40">
-                <div className="flex items-center gap-2.5">
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                      selectedReminder.level === 'danger'
-                        ? 'bg-rose-100 text-rose-600'
-                        : selectedReminder.level === 'warning'
-                        ? 'bg-amber-100 text-amber-600'
-                        : 'bg-sky-100 text-sky-600'
-                    }`}
-                  >
-                    <AlertTriangle size={18} />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-sm text-slate-800">
-                      Chi Tiết Thông Báo & Nhắc Hạn
-                    </h4>
-                    <span className="text-[10px] font-semibold text-slate-400">
-                      Hệ thống tự động theo dõi thời gian thực
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setSelectedReminder(null)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
+        {selectedReminder && (
+          <Modal isOpen={isReminderOpen} onClose={closeReminder} title="Chi tiết thông báo" maxWidth="max-w-md">
+            <div className="space-y-4">
               {/* Body Modal */}
-              <div className="p-5 space-y-4">
+              <div className="space-y-4">
                 <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                     Nội dung thông báo:
@@ -684,8 +658,9 @@ export function Navbar({
                       <input
                         type="text"
                         readOnly
+                        aria-label="Mã bản quyền"
                         value={selectedReminder.key}
-                        className="flex-1 px-3 py-2 bg-white rounded-xl font-mono text-xs font-black text-indigo-700 border border-indigo-200 select-all"
+                        className="min-w-0 flex-1 px-3 py-2 bg-white rounded-xl font-mono text-xs font-black text-indigo-700 border border-indigo-200 select-all"
                       />
                       <button
                         type="button"
@@ -701,12 +676,12 @@ export function Navbar({
               </div>
 
               {/* Actions Footer */}
-              <div className="p-5 pt-0 flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 {selectedReminder.key ? (
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedReminder(null);
+                      closeReminder();
                       if (onOpenUpgrade) onOpenUpgrade();
                     }}
                     className="flex-1 py-2.5 px-4 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
@@ -718,7 +693,7 @@ export function Navbar({
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedReminder(null);
+                      closeReminder();
                       if (onNavigate) onNavigate('contracts');
                     }}
                     className="flex-1 py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
@@ -730,7 +705,7 @@ export function Navbar({
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedReminder(null);
+                      closeReminder();
                       if (onNavigate) onNavigate('tasks');
                     }}
                     className="flex-1 py-2.5 px-4 bg-pastel-600 hover:bg-pastel-700 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
@@ -742,15 +717,14 @@ export function Navbar({
 
                 <button
                   type="button"
-                  onClick={() => setSelectedReminder(null)}
+                  onClick={closeReminder}
                   className="py-2.5 px-4 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-bold text-xs transition cursor-pointer"
                 >
                   Đóng
                 </button>
               </div>
             </div>
-          </div>,
-          document.body
+          </Modal>
         )}
 
         {/* User Profile Info & Logout */}

@@ -19,6 +19,8 @@
     --workspace-gutter: clamp(1rem, 2.6vw, 3rem);
     --workspace-motion-ease: cubic-bezier(0.2, 0.75, 0.25, 1);
     --workspace-surface-duration: 180ms;
+    --workspace-exit-duration: 140ms;
+    --workspace-exit-ease: cubic-bezier(0.4, 0, 0.8, 0.6);
     --workspace-drawer-duration: 240ms;
   }
 
@@ -217,8 +219,29 @@ body:has(dialog[open]) {
   animation: workspace-fade-in var(--workspace-surface-duration) var(--workspace-motion-ease);
 }
 
-.workspace-view h1 {
-  animation: workspace-heading-in var(--workspace-surface-duration) var(--workspace-motion-ease);
+.workspace-press {
+  transition:
+    transform 120ms var(--workspace-motion-ease),
+    filter 120ms var(--workspace-motion-ease);
+}
+
+.workspace-press:active:not(:disabled) {
+  transform: scale(0.985);
+  filter: brightness(0.94);
+}
+
+.workspace-loading {
+  min-block-size: min(24rem, 55dvh);
+}
+
+.workspace-header {
+  z-index: 20;
+  transition: z-index 0s var(--workspace-exit-duration);
+}
+
+.workspace-header[data-popover-open="true"] {
+  z-index: 45;
+  transition-delay: 0s;
 }
 
 .workspace-popover {
@@ -228,9 +251,9 @@ body:has(dialog[open]) {
   visibility: hidden;
   pointer-events: none;
   transition:
-    opacity var(--workspace-surface-duration) var(--workspace-motion-ease),
-    transform var(--workspace-surface-duration) var(--workspace-motion-ease),
-    visibility 0s var(--workspace-surface-duration);
+    opacity var(--workspace-exit-duration) var(--workspace-exit-ease),
+    transform var(--workspace-exit-duration) var(--workspace-exit-ease),
+    visibility 0s var(--workspace-exit-duration);
 }
 
 .workspace-popover[data-open="true"] {
@@ -238,6 +261,8 @@ body:has(dialog[open]) {
   transform: none;
   visibility: visible;
   pointer-events: auto;
+  transition-timing-function: var(--workspace-motion-ease);
+  transition-duration: var(--workspace-surface-duration), var(--workspace-surface-duration), 0s;
   transition-delay: 0s;
 }
 
@@ -248,11 +273,6 @@ body:has(dialog[open]) {
 @keyframes workspace-fade-in {
   from { opacity: 0.86; }
   to { opacity: 1; }
-}
-
-@keyframes workspace-heading-in {
-  from { transform: translateY(6px); }
-  to { transform: none; }
 }
 
 .workspace-dialog {
@@ -278,10 +298,13 @@ body:has(dialog[open]) {
 
   .workspace-dialog:not([open]) {
     opacity: 0;
+    transition-duration: var(--workspace-exit-duration);
   }
 
   .workspace-dialog:not([open]) .workspace-dialog-panel {
-    transform: translateY(10px) scale(0.985);
+    transform: translateY(6px);
+    transition-duration: var(--workspace-exit-duration);
+    transition-timing-function: var(--workspace-exit-ease);
   }
 
   @starting-style {
@@ -290,7 +313,7 @@ body:has(dialog[open]) {
     }
 
     .workspace-dialog[open] .workspace-dialog-panel {
-      transform: translateY(10px) scale(0.985);
+      transform: translateY(8px);
     }
   }
 }
@@ -345,6 +368,29 @@ body:has(dialog[open]) {
 
 .asset-results {
   container-type: inline-size;
+}
+
+.record-results {
+  container: records / inline-size;
+}
+
+.record-results-table {
+  display: none;
+}
+
+@container records (min-width: 60rem) {
+  .record-results-cards {
+    display: none;
+  }
+
+  .record-results-table {
+    display: block;
+  }
+}
+
+.table-scroll:focus-visible {
+  outline: 2px solid var(--color-pastel-600);
+  outline-offset: -2px;
 }
 
 .asset-results-table {
@@ -404,13 +450,13 @@ body:has(dialog[open]) {
 
 .overview-state-change,
 .overview-chart-change {
-  animation: overview-state-in 240ms var(--workspace-motion-ease);
+  animation: overview-state-in var(--workspace-surface-duration) var(--workspace-motion-ease);
 }
 
 @keyframes overview-state-in {
   from {
-    opacity: 0.65;
-    transform: translateY(5px);
+    opacity: 0.82;
+    transform: translateY(3px);
   }
   to {
     opacity: 1;
@@ -453,7 +499,6 @@ body:has(dialog[open]) {
   }
 
   .workspace-view,
-  .workspace-view h1,
   .overview-state-change,
   .overview-chart-change,
   .workspace-dialog,
@@ -462,11 +507,17 @@ body:has(dialog[open]) {
   }
 
   .workspace-popover,
+  .workspace-press,
+  .workspace-header,
   .workspace-dialog,
   .workspace-dialog-panel,
   .overview-metric,
   .overview-reminder {
     transition: none;
+  }
+
+  .workspace-press:active:not(:disabled) {
+    transform: none;
   }
 
   .workspace-drawer,

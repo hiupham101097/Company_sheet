@@ -282,7 +282,7 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={onOpenUpgrade}
-                className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-indigo-600 hover:from-amber-600 hover:to-indigo-700 text-white font-bold text-xs shadow-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-indigo-600 hover:from-amber-600 hover:to-indigo-700 text-white font-bold text-xs shadow-xs flex items-center justify-center gap-1.5 workspace-press cursor-pointer"
               >
                 <Crown size={14} className="text-amber-200" />
                 <span>Xem Bảng Giá & Mua Gói</span>
@@ -351,7 +351,7 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={onOpenUpgrade}
-                className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-rose-500 to-indigo-600 hover:from-rose-600 hover:to-indigo-700 text-white font-bold text-xs shadow-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-rose-500 to-indigo-600 hover:from-rose-600 hover:to-indigo-700 text-white font-bold text-xs shadow-xs flex items-center justify-center gap-1.5 workspace-press cursor-pointer"
               >
                 <Crown size={13} className="text-amber-200" />
                 <span>Mua Bản Quyền Ngay</span>

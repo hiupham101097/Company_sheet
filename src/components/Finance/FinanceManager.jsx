@@ -336,7 +336,7 @@ export function FinanceManager({
 
         <div className="h-64 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData}>
+            <BarChart key={selectedYear} className="overview-chart-change" data={chartData}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
               <XAxis dataKey="month" stroke="#94A3B8" fontSize={11} tickLine={false} />
               <YAxis
@@ -355,31 +355,25 @@ export function FinanceManager({
                   fontSize: '12px'
                 }}
               />
-              <Bar dataKey="revenue" name="Doanh thu" fill="#4E9F8E" radius={[6, 6, 0, 0]} />
-              <Bar dataKey="expense" name="Chi phí" fill="#FB7185" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="revenue" name="Doanh thu" fill="#4E9F8E" radius={[6, 6, 0, 0]} isAnimationActive={false} />
+              <Bar dataKey="expense" name="Chi phí" fill="#FB7185" radius={[6, 6, 0, 0]} isAnimationActive={false} />
             </BarChart>
           </ResponsiveContainer>
         </div>
       </div>
 
       {/* Transaction List: Mobile Cards + Desktop Table */}
-      <div className="space-y-3">
-        <div className="w-full bg-white p-4 rounded-2xl border border-pastel-200/80 shadow-xs flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 shrink-0" style={{ minWidth: 'max-content' }}>
-            <h3
-              className="text-base font-bold text-slate-800 tracking-tight"
-              style={{ whiteSpace: 'nowrap', wordBreak: 'keep-all' }}
-            >
-              Sổ Nhật Ký Thu Chi
-            </h3>
-            <span className="text-xs text-slate-400 font-medium hidden sm:inline" style={{ whiteSpace: 'nowrap' }}>
-              ({filteredList.length} giao dịch)
-            </span>
+      <div className="record-results space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 rounded-xl border border-pastel-200 bg-white p-4">
+          <div className="min-w-0">
+            <h3 className="text-base font-bold tracking-tight text-slate-800">Sổ nhật ký thu chi</h3>
+            <p className="mt-1 text-sm text-slate-600" aria-live="polite">{filteredList.length} giao dịch</p>
           </div>
 
           <div
-            className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none shrink-0"
-            style={{ marginLeft: 'auto' }}
+            role="group"
+            aria-label="Lọc theo loại giao dịch"
+            className="flex flex-wrap items-center gap-1.5"
           >
             {[
               { id: 'ALL', label: 'Tất cả' },
@@ -388,10 +382,12 @@ export function FinanceManager({
             ].map((t) => (
               <button
                 key={t.id}
+                type="button"
+                aria-pressed={typeFilter === t.id}
                 onClick={() => setTypeFilter(t.id)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                className={`min-h-11 rounded-lg px-3.5 text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-pastel-600 motion-reduce:transition-none ${
                   typeFilter === t.id
-                    ? 'bg-pastel-500 text-white shadow-soft'
+                    ? 'bg-pastel-100 text-pastel-700'
                     : 'text-slate-600 hover:bg-pastel-50'
                 }`}
               >
@@ -402,7 +398,7 @@ export function FinanceManager({
         </div>
 
         {/* Mobile View: Clean Cards */}
-        <div className="block md:hidden space-y-3">
+        <div className="record-results-cards space-y-3">
           {filteredList.length === 0 ? (
             <div className="p-8 text-center text-slate-400 bg-white rounded-2xl border border-pastel-200/80 shadow-xs">
               Chưa có giao dịch nào được ghi nhận.
@@ -410,8 +406,8 @@ export function FinanceManager({
           ) : (
             filteredList.map((item) => (
               <div key={item.id} className="bg-white p-4 rounded-2xl border border-pastel-200/90 shadow-xs space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[11px] font-bold text-pastel-700 bg-pastel-50 px-2.5 py-0.5 rounded-md border border-pastel-200/70">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 break-all rounded-md border border-pastel-200/70 bg-pastel-50 px-2.5 py-0.5 font-mono text-xs font-bold text-pastel-700">
                     {item.invoice_number}
                   </span>
                   <Badge variant={item.type === 'REVENUE' ? 'success' : 'danger'}>
@@ -419,9 +415,9 @@ export function FinanceManager({
                   </Badge>
                 </div>
 
-                <div className="flex items-baseline justify-between gap-2">
-                  <h4 className="text-sm font-bold text-slate-800">{item.category}</h4>
-                  <span className={`text-base font-black ${item.type === 'REVENUE' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <h4 className="min-w-0 break-words text-sm font-semibold text-slate-800">{item.category}</h4>
+                  <span className={`min-w-0 break-words text-base font-bold tabular-nums ${item.type === 'REVENUE' ? 'text-emerald-700' : 'text-rose-700'}`}>
                     {item.type === 'REVENUE' ? '+' : '-'} {formatVND(item.amount)}
                   </span>
                 </div>
@@ -447,8 +443,8 @@ export function FinanceManager({
         </div>
 
         {/* Desktop View: Full Table with responsive layout */}
-        <div className="hidden md:block bg-white rounded-3xl border border-pastel-200/80 shadow-soft overflow-hidden">
-          <div className="w-full overflow-x-auto">
+        <div className="record-results-table overflow-hidden rounded-xl border border-pastel-200 bg-white">
+          <div role="region" aria-label="Bảng giao dịch thu chi" tabIndex={0} className="table-scroll w-full overflow-x-auto">
             <table className="w-full min-w-full text-left text-xs text-slate-600">
               <thead className="bg-pastel-50/70 text-slate-700 font-bold uppercase text-[11px] tracking-wider border-b border-pastel-100">
                 <tr>

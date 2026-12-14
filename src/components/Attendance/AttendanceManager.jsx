@@ -1000,7 +1000,7 @@ export function AttendanceManager({
               </div>
             )}
 
-            <div className="w-full overflow-x-auto">
+            <div role="region" aria-label="Bảng tổng hợp công theo nhân viên" tabIndex={0} className="table-scroll w-full overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-600" style={{ minWidth: '1050px' }}>
                 <thead className="bg-slate-50/80 text-slate-700 font-bold uppercase text-[11px] tracking-wider border-b border-pastel-100">
                   <tr>
@@ -1396,7 +1396,7 @@ export function AttendanceManager({
             </div>
 
             {/* Desktop View: Full Table */}
-            <div className="w-full overflow-x-auto">
+            <div role="region" aria-label="Bảng nhật ký chấm công" tabIndex={0} className="table-scroll w-full overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-600" style={{ minWidth: '920px' }}>
                 <thead className="bg-pastel-50/70 text-slate-700 font-bold uppercase text-[11px] tracking-wider border-b border-pastel-100">
                   <tr>

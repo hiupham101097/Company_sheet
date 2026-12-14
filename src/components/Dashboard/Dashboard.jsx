@@ -307,8 +307,7 @@ export function Dashboard({
                 <select
                   aria-label="Chọn năm biểu đồ doanh thu và chi phí"
                   value={selectedYear}
-                  disabled={!financeReady}
-                  onChange={(e) => setSelectedYear(Number(e.target.value))}
+                  onChange={event => onYearChange(Number(event.currentTarget.value))}
                   className="min-h-11 rounded-lg border border-pastel-300 bg-pastel-50 px-2.5 text-sm font-semibold text-slate-700 focus-visible:ring-2 focus-visible:ring-pastel-600"
                 >
                   {availableYears.map((yr) => (
@@ -320,7 +319,7 @@ export function Dashboard({
               </div>
             </div>
 
-            <div className="h-56 w-full min-w-0 sm:h-72 2xl:h-80">
+            <div aria-busy={financeStatus === 'loading'} className="h-56 w-full min-w-0 sm:h-72 2xl:h-80">
               {!financeReady ? (
                 <div role="status" className="grid h-full place-content-center justify-items-center gap-3 rounded-lg bg-pastel-50 p-4 text-center text-sm text-slate-700">
                   <p>{financeStatus === 'loading' ? 'Đang tải biểu đồ…' : financeStatus === 'denied' ? 'Bạn không có quyền xem chi tiết biểu đồ.' : 'Chưa tải được biểu đồ.'}</p>

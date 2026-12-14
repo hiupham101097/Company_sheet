@@ -517,7 +517,7 @@ export function ContractManager({
 
       {/* Tab 1: Contracts */}
       {activeSubTab === 'CONTRACTS' && (
-        <div className="space-y-4">
+        <div className="record-results space-y-4">
           {/* Contracts Overview Banner */}
           <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-pastel-50 via-white to-pastel-50/50 border border-pastel-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -526,7 +526,7 @@ export function ContractManager({
                 {formatMoneyVN(totalContractValue)}
               </h3>
             </div>
-            <div className="flex items-center gap-2 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
               <span className="px-2.5 py-1 rounded-lg bg-white border border-pastel-200 font-bold text-slate-700">
                 {contracts.length} hồ sơ hợp đồng
               </span>
@@ -537,7 +537,7 @@ export function ContractManager({
           </div>
 
           {/* Mobile View: Clean Responsive Cards */}
-          <div className="block md:hidden space-y-3">
+          <div className="record-results-cards space-y-3">
             {contracts.length === 0 ? (
               <div className="p-8 text-center text-slate-400 bg-white rounded-2xl border border-pastel-200/80 shadow-xs text-xs">
                 Chưa có hợp đồng nào được lưu trữ.
@@ -615,8 +615,8 @@ export function ContractManager({
           </div>
 
           {/* Desktop View: Full Table with forced horizontal scroll */}
-          <div className="hidden md:block bg-white rounded-3xl border border-pastel-200/80 shadow-soft overflow-hidden">
-            <div className="w-full overflow-x-auto">
+          <div className="record-results-table overflow-hidden rounded-xl border border-pastel-200 bg-white">
+            <div role="region" aria-label="Bảng hợp đồng" tabIndex={0} className="table-scroll w-full overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-600" style={{ minWidth: '920px' }}>
                 <thead className="bg-pastel-50/70 text-slate-700 font-bold uppercase text-[11px] tracking-wider border-b border-pastel-100">
                   <tr>
@@ -693,9 +693,9 @@ export function ContractManager({
 
       {/* Tab 2: Handovers */}
       {activeSubTab === 'HANDOVERS' && (
-        <div className="space-y-3">
+        <div className="record-results space-y-3">
           {/* Mobile View: Handovers Cards */}
-          <div className="block md:hidden space-y-3">
+          <div className="record-results-cards space-y-3">
             {handovers.length === 0 ? (
               <div className="p-8 text-center text-slate-400 bg-white rounded-2xl border border-pastel-200/80 shadow-xs text-xs">
                 Chưa có biên bản bàn giao nào.
@@ -747,8 +747,8 @@ export function ContractManager({
           </div>
 
           {/* Desktop View: Full Table with forced horizontal scroll */}
-          <div className="hidden md:block bg-white rounded-3xl border border-pastel-200/80 shadow-soft overflow-hidden">
-            <div className="w-full overflow-x-auto">
+          <div className="record-results-table overflow-hidden rounded-xl border border-pastel-200 bg-white">
+            <div role="region" aria-label="Bảng biên bản bàn giao" tabIndex={0} className="table-scroll w-full overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-600" style={{ minWidth: '850px' }}>
                 <thead className="bg-pastel-50/70 text-slate-700 font-bold uppercase text-[11px] tracking-wider border-b border-pastel-100">
                   <tr>

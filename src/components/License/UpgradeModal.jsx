@@ -21,6 +21,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { DialogSurface } from '../Common/DialogSurface';
 
 function getPlanFeatures(value) {
   let features = value;
@@ -76,26 +77,13 @@ export function UpgradeModal({
   const [failedQrUrl, setFailedQrUrl] = useState(null);
 
   const modalBodyRef = useRef(null);
-  const dialogRef = useRef(null);
   const dialogTitle = useId();
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!isOpen || !dialog) return;
-    dialog.showModal();
-    return () => dialog.close();
+    if (isOpen) setPaymentOrder(null);
   }, [isOpen]);
 
-  const closeUpgrade = () => {
-    setPaymentOrder(null);
-    dialogRef.current?.close();
-    onClose();
-  };
-
-  const scrollToTop = () => {
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    modalBodyRef.current?.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
-  };
+  const scrollToTop = () => modalBodyRef.current?.scrollTo({ top: 0, behavior: 'instant' });
 
   const switchTab = (tab) => {
     setActiveTab(tab);
@@ -138,8 +126,6 @@ export function UpgradeModal({
     });
     return () => { stale = true; };
   }, [isOpen, activeTab, paymentPlanCode, paymentCompleted, quoteAttempt]);
-
-  if (!isOpen) return null;
 
   const bankConfig = paymentOrder?.bank;
   const qrUrl = paymentOrder?.qr_url;
@@ -222,7 +208,7 @@ export function UpgradeModal({
           onLicenseUpdated(res.data);
         }
         setTimeout(() => {
-          closeUpgrade();
+          onClose();
           setSuccessMsg('');
         }, 1800);
       } else {
@@ -251,7 +237,7 @@ export function UpgradeModal({
         setSuccessMsg('Đã chuyển về bản Demo thành công!');
         setTimeout(() => {
           setSuccessMsg('');
-          closeUpgrade();
+          onClose();
         }, 1200);
       }
     } catch (err) {
@@ -262,17 +248,10 @@ export function UpgradeModal({
   };
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={dialogTitle}
-      onCancel={event => {
-        event.preventDefault();
-        closeUpgrade();
-      }}
-      className="fixed inset-0 m-0 h-full w-full max-h-none max-w-none overflow-y-auto bg-transparent p-0 backdrop:bg-slate-900/60"
-    >
+    <DialogSurface isOpen={isOpen} onClose={onClose} labelledBy={dialogTitle} className="backdrop:bg-transparent">
     <div className="flex min-h-full items-center justify-center p-3 sm:p-4">
-      <div className="relative w-full max-w-6xl xl:max-w-7xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh]">
+      <div aria-hidden="true" className="fixed inset-0 bg-slate-900/60" />
+      <div className="workspace-dialog-panel relative w-full max-w-6xl xl:max-w-7xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh]">
 
         {/* Header gradient banner */}
         <div className="relative bg-gradient-to-r from-slate-900 via-indigo-950 to-purple-950 px-6 py-5 text-white overflow-hidden shrink-0 border-b border-indigo-900/60">
@@ -286,7 +265,7 @@ export function UpgradeModal({
                   ? 'bg-gradient-to-br from-amber-500 to-orange-500 border-amber-300 text-white'
                   : 'bg-gradient-to-br from-rose-600 to-red-700 border-rose-400 text-white'
               }`}>
-                {isPaidPlan ? <Crown className="w-7 h-7" /> : isFreeTrial ? <Zap className="w-7 h-7 fill-white animate-pulse" /> : <Lock className="w-6 h-6" />}
+                {isPaidPlan ? <Crown className="w-7 h-7" /> : isFreeTrial ? <Zap className="w-7 h-7 fill-white" /> : <Lock className="w-6 h-6" />}
               </div>
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -340,7 +319,7 @@ export function UpgradeModal({
 
             <button
               type="button"
-              onClick={closeUpgrade}
+              onClick={onClose}
               className="p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/20 transition-colors shrink-0 ml-2 cursor-pointer"
               title="Đóng cửa sổ"
             >
@@ -663,7 +642,7 @@ export function UpgradeModal({
                             <button
                               type="button"
                               onClick={() => handleSelectPlan(p)}
-                              className={`w-full py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-all shadow-md active:scale-95 cursor-pointer ${
+                              className={`w-full py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md workspace-press cursor-pointer ${
                                 isLifetime
                                   ? 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white'
                                   : 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white'
@@ -841,7 +820,7 @@ export function UpgradeModal({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setActiveTab('plans')}
+                        onClick={() => switchTab('plans')}
                         className="text-xs font-bold text-purple-700 hover:underline mt-0.5 inline-flex items-center gap-1 cursor-pointer"
                       >
                         <ArrowLeft size={12} />
@@ -868,7 +847,7 @@ export function UpgradeModal({
                       </div>
 
                       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                        <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                         VietQR • Napas 247
                       </span>
                     </div>
@@ -972,7 +951,7 @@ export function UpgradeModal({
                       type="button"
                       onClick={handleConfirmPayment}
                       disabled={submittingPayment}
-                      className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-base shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-3 transition-all active:scale-98 cursor-pointer disabled:opacity-60"
+                      className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-base shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-3 workspace-press cursor-pointer disabled:opacity-60"
                     >
                       {submittingPayment ? (
                         <RefreshCw className="w-5 h-5 animate-spin" />
@@ -992,9 +971,9 @@ export function UpgradeModal({
                 /* ==================================================== */
                 /* MÀN HÌNH BÁO THANH TOÁN THÀNH CÔNG                  */
                 /* ==================================================== */
-                <div className="py-6 px-4 flex flex-col items-center text-center space-y-5 animate-fadeIn">
+                <div className="workspace-view py-6 px-4 flex flex-col items-center text-center space-y-5">
                   <div className="w-20 h-20 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shadow-lg shadow-emerald-500/20 ring-8 ring-emerald-50">
-                    <CheckCircle2 className="w-12 h-12 animate-bounce" />
+                    <CheckCircle2 className="w-12 h-12" />
                   </div>
 
                   <div className="space-y-1.5 max-w-md">
@@ -1026,7 +1005,7 @@ export function UpgradeModal({
                     <div className="flex justify-between py-1">
                       <span className="text-slate-500">Trạng thái:</span>
                       <span className="font-bold text-amber-600 flex items-center gap-1">
-                        <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                        <span className="w-2 h-2 rounded-full bg-amber-500"></span>
                         {createdOrder?.payment_status === 'PENDING' ? 'Chờ đối soát' : 'Đã đối soát'}
                       </span>
                     </div>
@@ -1045,7 +1024,7 @@ export function UpgradeModal({
                     </div>
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>
+                        <span className="w-2 h-2 rounded-full bg-blue-500"></span>
                         <h4 className="text-xs font-bold text-slate-800">Mã QR Zalo Quản Trị Viên (Hp)</h4>
                       </div>
                       <p className="text-[11px] text-slate-600 leading-relaxed">
@@ -1078,7 +1057,7 @@ export function UpgradeModal({
 
                     <button
                       type="button"
-                      onClick={() => setActiveTab('activate')}
+                      onClick={() => switchTab('activate')}
                       className="py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-soft transition cursor-pointer"
                     >
                       <Key size={16} />
@@ -1166,7 +1145,7 @@ export function UpgradeModal({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="flex-1 min-w-[200px] py-3 px-6 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold shadow-lg shadow-indigo-500/25 flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-60 cursor-pointer"
+                    className="flex-1 min-w-[200px] py-3 px-6 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold shadow-lg shadow-indigo-500/25 flex items-center justify-center gap-2 workspace-press disabled:opacity-60 cursor-pointer"
                   >
                     {loading ? (
                       <RefreshCw className="w-5 h-5 animate-spin" />
@@ -1203,7 +1182,7 @@ export function UpgradeModal({
           </div>
           <button
             type="button"
-            onClick={closeUpgrade}
+            onClick={onClose}
             className="text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
           >
             Đóng
@@ -1211,6 +1190,6 @@ export function UpgradeModal({
         </div>
       </div>
     </div>
-    </dialog>
+    </DialogSurface>
   );
 }

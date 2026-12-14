@@ -240,7 +240,7 @@ export default function App() {
               <button type="button" onClick={() => retry(failedResources)} className="min-h-11 rounded-lg border border-red-200 bg-white px-4 font-semibold focus-visible:ring-2 focus-visible:ring-red-600">Thử lại</button>
             </div>
           )}
-          <Suspense fallback={<p role="status" className="grid min-h-56 place-content-center text-sm text-slate-600">Đang mở trang…</p>}>
+          <Suspense fallback={<p role="status" className="workspace-loading grid place-content-center text-sm text-slate-600">Đang mở trang…</p>}>
           {currentUser?.role === 'SUPER_ADMIN' ? (
             <SuperAdminPortal
               currentUser={currentUser}
@@ -250,7 +250,7 @@ export default function App() {
           ) : accessDenied ? (
             <p role="status" className="rounded-xl border border-pastel-200 bg-white p-5 text-sm">Bạn không có quyền truy cập dữ liệu của mục này.</p>
           ) : !canRenderView && failedResources.length === 0 ? (
-            <div role="status" className="grid min-h-56 place-content-center justify-items-center gap-3 rounded-xl border border-pastel-200 bg-white p-6 text-slate-600">
+            <div role="status" className="workspace-loading grid place-content-center justify-items-center gap-3 p-6 text-slate-600">
               <Loader2 aria-hidden="true" className="size-6 text-pastel-700 motion-safe:animate-spin" />
               <p className="text-sm font-medium">Đang tải dữ liệu trang…</p>
             </div>

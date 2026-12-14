@@ -1,46 +1,12 @@
-import React, { useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useId } from 'react';
 import { X } from 'lucide-react';
+import { DialogSurface } from './DialogSurface';
 
 export function Modal({ isOpen, onClose, title, children, maxWidth = 'max-w-xl' }) {
-  const dialogRef = useRef(null);
   const titleId = useId();
-  const [hasOpened, setHasOpened] = useState(false);
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (isOpen) {
-      if (!dialog.open) dialog.showModal();
-      setHasOpened(true);
-      return;
-    }
-
-    if (dialog.open) dialog.close();
-    const transitions = dialog.getAnimations();
-    if (transitions.length === 0) {
-      setHasOpened(false);
-      return;
-    }
-
-    let reopened = false;
-    Promise.allSettled(transitions.map(transition => transition.finished)).then(() => {
-      if (!reopened) setHasOpened(false);
-    });
-    return () => { reopened = true; };
-  }, [isOpen]);
-
-  if (!isOpen && !hasOpened) return null;
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      className="workspace-dialog fixed inset-0 m-0 h-full w-full max-h-none max-w-none overflow-y-auto bg-transparent p-0 backdrop:bg-transparent"
-    >
+    <DialogSurface isOpen={isOpen} onClose={onClose} labelledBy={titleId} className="backdrop:bg-transparent">
     <div className="flex min-h-full items-center justify-center p-3 sm:p-4 md:p-6">
       {/* Backdrop */}
       <div
@@ -72,6 +38,6 @@ export function Modal({ isOpen, onClose, title, children, maxWidth = 'max-w-xl' 
         <div className="p-4 sm:p-6 flex-1 overflow-y-auto overscroll-contain">{children}</div>
       </div>
     </div>
-    </dialog>
+    </DialogSurface>
   );
 }
