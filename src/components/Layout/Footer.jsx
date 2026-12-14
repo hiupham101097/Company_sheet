@@ -1,35 +1,20 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   PhoneCall,
   Mail,
   MessageCircle,
-  HelpCircle,
-  ExternalLink
+  HelpCircle
 } from 'lucide-react';
-import { ZaloSupportModal } from '../Common/ZaloSupportModal';
 
 export function Footer({
   brandName,
-  companyName,
-  licenseInfo,
-  onOpenUpgrade,
+  supportContact,
   onNavigate,
   onOpenZalo,
   userRole = 'STAFF'
 }) {
-  const [internalZaloOpen, setInternalZaloOpen] = useState(false);
-  const handleOpenZaloModal = () => {
-    if (onOpenZalo) {
-      onOpenZalo();
-    } else {
-      setInternalZaloOpen(true);
-    }
-  };
-
   const currentYear = new Date().getFullYear();
-  const hotline = '0394264400';
-  const hotlineNumberOnly = '0394264400';
-  const supportEmail = 'support@omniassets.ryug.id.vn';
+  const { phone, email, zaloUrl, zaloQrUrl } = supportContact || {};
 
   return (
     <footer className="mt-auto border-t border-pastel-200/80 bg-white px-4 py-3 text-xs text-slate-600 sm:px-6 lg:px-8">
@@ -48,35 +33,35 @@ export function Footer({
         {/* Bên phải: Các nút liên hệ & hỗ trợ khẩn cấp nhỏ gọn (pills) */}
         <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs">
           {/* Hotline khẩn cấp 24/7 */}
-          <a
-            href={`tel:${hotlineNumberOnly}`}
+          {phone && <a
+            href={`tel:${phone}`}
             className="inline-flex min-h-8 items-center gap-1.5 rounded-md font-medium text-slate-700 hover:text-pastel-700 hover:underline focus-visible:ring-2 focus-visible:ring-pastel-600"
-            title="Gọi hotline hỗ trợ khẩn cấp 24/7"
+            title="Gọi hỗ trợ"
           >
             <PhoneCall size={12} className="shrink-0 text-pastel-700" />
-            <span>Hotline <span className="font-mono">{hotline}</span></span>
-          </a>
+            <span>Hotline <span className="font-mono">{phone}</span></span>
+          </a>}
 
           {/* Zalo QR 24/7 */}
-          <button
+          {(zaloUrl || zaloQrUrl) && <button
             type="button"
-            onClick={handleOpenZaloModal}
+            onClick={onOpenZalo}
             className="inline-flex min-h-8 items-center gap-1.5 rounded-md font-medium text-slate-700 hover:text-pastel-700 hover:underline focus-visible:ring-2 focus-visible:ring-pastel-600"
-            title="Quét mã QR kết nối Zalo hỗ trợ 24/7"
+            title="Mở hỗ trợ qua Zalo"
           >
             <MessageCircle size={12} className="shrink-0 text-pastel-700" />
             <span>Zalo</span>
-          </button>
+          </button>}
 
           {/* Email hỗ trợ */}
-          <a
-            href={`mailto:${supportEmail}`}
+          {email && <a
+            href={`mailto:${email}`}
             className="hidden min-h-8 items-center gap-1.5 rounded-md font-medium text-slate-700 hover:text-pastel-700 hover:underline focus-visible:ring-2 focus-visible:ring-pastel-600 md:inline-flex"
             title="Gửi email hỗ trợ kỹ thuật"
           >
             <Mail size={12} className="text-slate-500 shrink-0" />
-            <span>{supportEmail}</span>
-          </a>
+            <span>{email}</span>
+          </a>}
 
           {/* Gửi yêu cầu hỗ trợ (Ticket) */}
           <button
@@ -96,11 +81,6 @@ export function Footer({
 
       </div>
 
-      {/* Zalo QR Support Modal */}
-      <ZaloSupportModal
-        isOpen={internalZaloOpen}
-        onClose={() => setInternalZaloOpen(false)}
-      />
     </footer>
   );
 }

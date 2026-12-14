@@ -36,7 +36,10 @@ export const api = {
   acceptInvitation: (data) => request('/auth/accept-invitation', { method: 'POST', body: JSON.stringify(data) }),
   getSession: () => request('/auth/session'),
   logout: () => request('/auth/logout', { method: 'POST' }),
-  createLicenseOrder: (data) => request('/license/orders', { method: 'POST', body: JSON.stringify(data) }),
+  prepareLicenseOrder: (planCode) => request('/license/orders/prepare', {
+    method: 'POST', body: JSON.stringify({ plan_code: planCode })
+  }),
+  confirmLicenseOrder: (id) => request(`/license/orders/${encodeURIComponent(id)}/confirm`, { method: 'POST' }),
   sendRegistrationOtp: (data) => request('/auth/send-registration-otp', { method: 'POST', body: JSON.stringify(data) }),
   registerCompany: (data) => request('/auth/register-company', { method: 'POST', body: JSON.stringify(data) }),
   getProfile: () => request('/auth/profile'),
@@ -53,6 +56,7 @@ export const api = {
   getRemindersStatus: () => request('/reminders/status'),
   refreshReminders: () => request('/reminders/refresh', { method: 'POST' }),
   getHealth: () => request('/health'),
+  getSupportContact: () => request('/support/contact'),
 
   // Tài sản
   getAssets: () => request('/assets'),
@@ -91,6 +95,7 @@ export const api = {
 
   // Chấm công
   getAttendance: () => request('/attendance'),
+  getAttendanceToday: () => request('/attendance/today'),
   getAttendanceSummary: () => request('/attendance/summary'),
   checkAttendance: (data) => request('/attendance/check', { method: 'POST', body: JSON.stringify(data) }),
   updateAttendance: (id, data) => request(`/attendance/${id}`, { method: 'PUT', body: JSON.stringify(data) }),

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   LayoutDashboard,
   Laptop,
@@ -38,6 +38,7 @@ export function Sidebar({
   isOpen = false,
   onClose,
   licenseInfo,
+  supportContact,
   onOpenUpgrade,
   onOpenProfile,
   onOpenZalo,
@@ -45,6 +46,11 @@ export function Sidebar({
   companyName
 }) {
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
+  const closeButtonRef = useRef(null);
+
+  useEffect(() => {
+    if (isOpen) closeButtonRef.current?.focus({ preventScroll: true });
+  }, [isOpen]);
 
   useEffect(() => {
     if (userRole === 'SUPER_ADMIN') {
@@ -107,24 +113,42 @@ export function Sidebar({
 
   const handleSelectTab = (tabId) => {
     setCurrentTab(tabId);
-    if (onClose) onClose();
+    onClose?.(false);
+  };
+
+  const handleDrawerKey = (event) => {
+    if (!isOpen || !closeButtonRef.current?.getClientRects().length) return;
+    if (event.key === 'Escape') {
+      onClose?.();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusable = [...event.currentTarget.querySelectorAll('a[href], button:not(:disabled)')]
+      .filter(control => control.getClientRects().length);
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (event.shiftKey ? event.target === first : event.target === last) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
   };
 
   return (
     <>
       {/* Mobile Backdrop Overlay */}
-      {isOpen && (
-        <div
-          className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 lg:hidden transition-opacity"
-          onClick={onClose}
-        />
-      )}
+      <div
+        aria-hidden="true"
+        data-open={isOpen}
+        className="workspace-drawer-backdrop fixed inset-0 z-40 bg-slate-900/40 lg:hidden"
+        onClick={onClose}
+      />
 
       {/* Sidebar Drawer */}
       <aside
-        className={`fixed left-0 top-0 z-50 flex h-dvh w-64 max-w-[calc(100vw-2rem)] shrink-0 flex-col overflow-y-auto overscroll-contain border-r border-pastel-200 bg-white transition-transform ease-out motion-reduce:transition-none lg:visible lg:sticky lg:z-30 lg:translate-x-0 ${
-          isOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'
-        }`}
+        id="workspace-sidebar"
+        data-open={isOpen}
+        onKeyDown={handleDrawerKey}
+        className="workspace-drawer fixed left-0 top-0 z-50 flex h-dvh w-64 max-w-[calc(100vw-2rem)] shrink-0 flex-col overflow-y-auto overscroll-contain border-r border-pastel-200 bg-white lg:sticky lg:z-30"
       >
         {/* Brand Header */}
         {(() => {
@@ -153,10 +177,11 @@ export function Sidebar({
 
               {/* Mobile Close Button */}
               <button
+                ref={closeButtonRef}
                 type="button"
                 aria-label="Đóng menu điều hướng"
                 onClick={onClose}
-                className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-pastel-600 lg:hidden"
+                className="grid size-11 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-pastel-600 lg:hidden"
               >
                 <X size={18} />
               </button>
@@ -165,7 +190,7 @@ export function Sidebar({
         })()}
 
         {/* Navigation Links */}
-        <nav aria-label="Điều hướng chính" className="grow shrink-0 space-y-1 px-3 py-3">
+        <nav aria-label="Điều hướng chính" className="grow shrink-0 space-y-1 px-3 py-4">
           <div className="px-3 pb-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
             {userRole === 'SUPER_ADMIN' ? 'Quản Trị Nền Tảng (Master)' : 'Menu Điều Hành'}
           </div>
@@ -202,7 +227,7 @@ export function Sidebar({
                           ? 'bg-amber-400 text-amber-950 font-black'
                           : 'bg-white text-rose-600'
                         : item.badgeType === 'warning'
-                        ? 'bg-amber-100 text-amber-900 border border-amber-300 animate-pulse font-black'
+                        ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
                         : 'bg-rose-100 text-rose-700 border border-rose-200'
                     }`}
                   >
@@ -230,7 +255,7 @@ export function Sidebar({
                 </div>
               </div>
             </div>
-          ) : licenseInfo?.isTrial || licenseInfo?.plan_code === 'TRIAL_2M' ? (
+          ) : !licenseInfo ? null : licenseInfo.isTrial || licenseInfo.plan_code === 'TRIAL_2M' ? (
             <div className="p-3.5 rounded-2xl bg-gradient-to-br from-amber-500/10 via-orange-500/10 to-purple-500/10 border-2 border-amber-300 shadow-xs space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 text-xs font-black text-amber-950">
@@ -311,12 +336,12 @@ export function Sidebar({
             </div>
           ) : (
             <div className="p-3.5 rounded-2xl bg-gradient-to-br from-rose-50 to-amber-50 border-2 border-rose-300 shadow-xs space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-xs font-black text-rose-800">
-                  <Zap size={14} className="text-rose-500" />
+              <div className="flex items-start justify-between gap-2">
+                <span className="flex min-w-0 items-start gap-1.5 text-xs font-black text-rose-800">
+                  <Zap size={14} className="shrink-0 text-rose-500" />
                   <span>Chưa Mua Bản Quyền</span>
                 </span>
-                <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-rose-200 text-rose-900 uppercase border border-rose-300">
+                <span className="shrink-0 whitespace-nowrap rounded-full border border-rose-300 bg-rose-200 px-1.5 py-0.5 text-[10px] font-black uppercase text-rose-900">
                   Hết hạn
                 </span>
               </div>
@@ -354,23 +379,28 @@ export function Sidebar({
           </button>
 
           {/* Quick Emergency Support Bar */}
-          <div className="flex items-center justify-between p-2 rounded-xl bg-rose-50/80 border border-rose-200/80 text-rose-700 text-[11px] font-bold shadow-2xs">
+          {(supportContact?.phone || supportContact?.zaloUrl || supportContact?.zaloQrUrl) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-pastel-200 bg-pastel-50 px-3 py-2 text-xs">
+            {supportContact.phone && (
             <a
-              href="tel:0394264400"
-              className="flex items-center gap-1.5 hover:underline truncate"
-              title="Hotline khẩn cấp 24/7"
+              href={`tel:${supportContact.phone}`}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-md font-semibold text-pastel-700 hover:underline focus-visible:ring-2 focus-visible:ring-pastel-600"
             >
-              <PhoneCall size={12} className="text-rose-600 shrink-0" />
-              <span className="truncate">Hotline: 0394264400</span>
+              <PhoneCall size={14} aria-hidden="true" />
+              <span>{supportContact.phone}</span>
             </a>
+            )}
+            {(supportContact.zaloUrl || supportContact.zaloQrUrl) && (
             <button
               type="button"
               onClick={onOpenZalo}
-              className="text-[10px] bg-white text-blue-600 px-2 py-0.5 rounded-md border border-blue-200 hover:bg-blue-50 font-bold shrink-0 shadow-2xs cursor-pointer"
+              className="min-h-8 rounded-md px-2 font-semibold text-pastel-700 hover:bg-white focus-visible:ring-2 focus-visible:ring-pastel-600"
             >
-              Zalo QR
+              Zalo
             </button>
+            )}
           </div>
+          )}
         </div>
       </aside>
     </>

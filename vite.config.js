@@ -15,15 +15,6 @@ export default defineConfig({
     outDir: 'dist',
     sourcemap: false,
     minify: 'esbuild',
-    chunkSizeWarningLimit: 1000,
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom'],
-          'vendor-charts': ['recharts'],
-          'vendor-utils': ['xlsx', 'clsx', 'tailwind-merge', 'lucide-react']
-        }
-      }
-    }
+    chunkSizeWarningLimit: 1000
   }
 });

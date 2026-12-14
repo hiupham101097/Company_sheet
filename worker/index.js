@@ -8,7 +8,7 @@ import {
   getCurrentFinanceYear,
   getTodayFinanceDate,
   getCurrentFinanceYearMonth,
-  summarizeFinanceForYear
+  getAvailableFinanceYears
 } from '../src/utils/financeHelper.js';
 
 const app = new Hono();
@@ -225,6 +225,15 @@ app.use('*', async (c, next) => {
 // ==========================================
 app.use('/api/*', authorize);
 app.get('/api/health', (c) => c.json({ status: 'online' }));
+app.get('/api/support/contact', (c) => c.json({
+  success: true,
+  data: {
+    phone: c.env.SUPPORT_PHONE || null,
+    email: c.env.SUPPORT_EMAIL || null,
+    zaloUrl: c.env.SUPPORT_ZALO_URL || null,
+    zaloQrUrl: c.env.SUPPORT_ZALO_QR_PATH || null
+  }
+}));
 app.get('/api/auth/session', (c) => c.json({ success: true, data: { user: c.get('user') } }));
 app.post('/api/auth/public-demo', async (c) => {
   const { role } = await c.req.json().catch(() => ({}));
@@ -1369,7 +1378,13 @@ app.get('/api/reports/dashboard-summary', async (c) => {
     const canReadAssets = can('assets_view');
 
     let assetsQuery = 'SELECT status, price FROM assets WHERE company_id = ?';
-    let finQuery = 'SELECT type, amount, date FROM finance WHERE company_id = ?';
+    const financeTotalsSql = `
+      SELECT
+        COALESCE(SUM(CASE WHEN type = 'REVENUE' AND substr(date, 1, 5) = ? THEN amount ELSE 0 END), 0) AS revenue,
+        COALESCE(SUM(CASE WHEN type = 'EXPENSE' AND substr(date, 1, 5) = ? THEN amount ELSE 0 END), 0) AS expense,
+        COALESCE(SUM(CASE WHEN type = 'REVENUE' THEN amount ELSE 0 END), 0) AS all_revenue,
+        COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0) AS all_expense
+      FROM finance`;
     let tasksQuery = 'SELECT id, title, due_date, status, priority FROM tasks WHERE company_id = ?';
     let contractsQuery = 'SELECT id, title, end_date, status FROM contracts WHERE company_id = ?';
     let usersCountQuery = 'SELECT count(*) as count FROM users WHERE company_id = ?';
@@ -1377,7 +1392,6 @@ app.get('/api/reports/dashboard-summary', async (c) => {
 
     if (isSuperAdmin && companyId === 'ALL') {
       assetsQuery = 'SELECT status, price FROM assets';
-      finQuery = 'SELECT type, amount, date FROM finance';
       tasksQuery = 'SELECT id, title, due_date, status, priority FROM tasks';
       contractsQuery = 'SELECT id, title, end_date, status FROM contracts';
       usersCountQuery = 'SELECT count(*) as count FROM users';
@@ -1392,17 +1406,15 @@ app.get('/api/reports/dashboard-summary', async (c) => {
     const totalAssetValue = assets.reduce((sum, a) => sum + (Number(a.price) || 0), 0);
 
     // Finance count (scoped to targetYear, while also providing all-time totals)
-    const finance = canReadFinance ? (await c.env.DB.prepare(finQuery).bind(...params).all()).results : [];
-    const yearSummary = summarizeFinanceForYear(finance, targetYear);
-    const allTimeRevenue = finance
-      .filter((f) => f.type === 'REVENUE')
-      .reduce((sum, f) => sum + (Number(f.amount) || 0), 0);
-    const allTimeExpense = finance
-      .filter((f) => f.type === 'EXPENSE')
-      .reduce((sum, f) => sum + (Number(f.amount) || 0), 0);
-    const totalRevenue = yearSummary.totalRevenue;
-    const totalExpense = yearSummary.totalExpense;
-    const netProfit = yearSummary.netProfit;
+    const totals = canReadFinance
+      ? await c.env.DB.prepare(`${financeTotalsSql}${params.length ? ' WHERE company_id = ?' : ''}`)
+        .bind(`${targetYear}-`, `${targetYear}-`, ...params).first()
+      : null;
+    const totalRevenue = totals?.revenue || 0;
+    const totalExpense = totals?.expense || 0;
+    const allTimeRevenue = totals?.all_revenue || 0;
+    const allTimeExpense = totals?.all_expense || 0;
+    const netProfit = totalRevenue - totalExpense;
 
     // Tasks & Reminders
     const tasksRes = await c.env.DB.prepare(tasksQuery).bind(...params).all();
@@ -1681,42 +1693,31 @@ app.get('/api/finance', async (c) => {
 app.get('/api/finance/monthly-summary', async (c) => {
   try {
     const { companyId, isSuperAdmin } = getTenantContext(c);
-
-    let sql = 'SELECT * FROM finance WHERE company_id = ?';
-    let params = [companyId];
-    if (isSuperAdmin && companyId === 'ALL') {
-      sql = 'SELECT * FROM finance';
-      params = [];
-    }
-
-    const res = await c.env.DB.prepare(sql).bind(...params).all();
-    const list = res.results || [];
-
     const targetYear = resolveFinanceYear(c.req.query('year'));
-
-    const summaryMap = {};
-    for (let i = 1; i <= 12; i++) {
-      const monthKey = `${targetYear}-${String(i).padStart(2, '0')}`;
-      summaryMap[monthKey] = { month: `T${i}`, revenue: 0, expense: 0, profit: 0 };
-    }
-
-    list.forEach((item) => {
-      if (!item.date) return;
-      const ym = item.date.slice(0, 7);
-      const itemYear = parseInt(ym.slice(0, 4), 10);
-      if (itemYear === targetYear) {
-        if (!summaryMap[ym]) {
-          const mNum = parseInt(ym.slice(5, 7), 10) || 1;
-          summaryMap[ym] = { month: `T${mNum}`, revenue: 0, expense: 0, profit: 0 };
-        }
-        const amt = Number(item.amount) || 0;
-        if (item.type === 'REVENUE') summaryMap[ym].revenue += amt;
-        if (item.type === 'EXPENSE') summaryMap[ym].expense += amt;
-        summaryMap[ym].profit = summaryMap[ym].revenue - summaryMap[ym].expense;
-      }
+    const scope = isSuperAdmin && companyId === 'ALL' ? '' : 'company_id = ? AND ';
+    const params = scope ? [companyId] : [];
+    const previousDecember = `${String(targetYear - 1).padStart(4, '0')}-12`;
+    const [groups, bounds] = await Promise.all([
+      c.env.DB.prepare(`
+        SELECT substr(date, 1, 7) AS period, COUNT(*) AS count,
+          COALESCE(SUM(CASE WHEN type = 'REVENUE' THEN amount ELSE 0 END), 0) AS revenue,
+          COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0) AS expense
+        FROM finance WHERE ${scope}date >= ? AND date < ?
+        GROUP BY period
+      `).bind(...params, `${previousDecember}-01`, `${targetYear}-13`).all(),
+      c.env.DB.prepare(`
+        SELECT min(date) AS first_date, max(date) AS last_date
+        FROM finance WHERE ${scope}date >= ? AND date < ?
+      `).bind(...params, '2000-01-01', `${getCurrentFinanceYear() + 11}-01-01`).first()
+    ]);
+    const periods = new Map(groups.results.map(row => [row.period, row]));
+    let transactionCount = 0;
+    const monthlyData = Array.from({ length: 12 }, (_, index) => {
+      const month = index + 1;
+      const { revenue = 0, expense = 0, count = 0 } = periods.get(`${targetYear}-${String(month).padStart(2, '0')}`) || {};
+      transactionCount += count;
+      return { month: `T${month}`, revenue, expense, profit: revenue - expense };
     });
-
-    const monthlyData = Object.values(summaryMap);
     const totalRevenue = monthlyData.reduce((acc, cur) => acc + cur.revenue, 0);
     const totalExpense = monthlyData.reduce((acc, cur) => acc + cur.expense, 0);
 
@@ -1728,6 +1729,9 @@ app.get('/api/finance/monthly-summary', async (c) => {
         totalRevenue,
         totalExpense,
         netProfit: totalRevenue - totalExpense,
+        transactionCount,
+        previousDecemberRevenue: periods.get(previousDecember)?.revenue || 0,
+        availableYears: getAvailableFinanceYears([{ date: bounds?.first_date }, { date: bounds?.last_date }], targetYear),
       }
     });
   } catch (err) {
@@ -2405,11 +2409,10 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm markdown \
 }`;
 
     let learnedData = null;
-    let needClientGemini = true;
 
     if (geminiApiKey) {
       try {
-        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${geminiApiKey}`;
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`;
         const res = await fetch(geminiUrl, {
           method: 'POST',
           headers: { 
@@ -2436,9 +2439,8 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm markdown \
           const cleanedText = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
           try {
             learnedData = JSON.parse(cleanedText);
-            needClientGemini = false;
           } catch (_) {
-            console.warn('Cannot parse server Gemini JSON, fallback to client');
+            console.warn('Cannot parse Gemini response for contract learning');
           }
         }
       } catch (err) {
@@ -2469,25 +2471,12 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm markdown \
         message: 'AI đã học và mô hình hóa văn bản hợp đồng thành công!',
         data: {
           id,
-          ...learnedData,
-          needClientGemini: false
+          ...learnedData
         }
       });
     }
 
-    // Nếu server gặp lỗi vùng miền IP Cloudflare, gửi payload cho client tự gọi
-    return c.json({
-      success: true,
-      message: 'Chuẩn bị dữ liệu để AI phân tích tại trình duyệt',
-      data: {
-        needClientGemini: true,
-        prompt,
-        geminiApiKey,
-        geminiModel,
-        rawContent,
-        titleHint: titleHint || 'Mẫu Hợp Đồng Đã Học'
-      }
-    });
+    return c.json({ success: false, message: 'AI chưa thể phân tích mẫu hợp đồng. Vui lòng thử lại.' }, 503);
   } catch (err) {
     return c.json({ success: false, message: err.message }, 500);
   }
@@ -2556,11 +2545,10 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm markdown \
 }`;
 
     let generatedContract = null;
-    let needClientGemini = true;
 
     if (geminiApiKey) {
       try {
-        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${geminiApiKey}`;
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`;
         const res = await fetch(geminiUrl, {
           method: 'POST',
           headers: { 
@@ -2585,9 +2573,8 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm markdown \
           const cleanedText = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
           try {
             generatedContract = JSON.parse(cleanedText);
-            needClientGemini = false;
           } catch (_) {
-            console.warn('Cannot parse server Gemini JSON, fallback to client');
+            console.warn('Cannot parse Gemini response for contract drafting');
           }
         }
       } catch (err) {
@@ -2599,27 +2586,11 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm markdown \
       return c.json({
         success: true,
         message: 'Đã xây dựng hợp đồng bằng AI thành công!',
-        data: {
-          ...generatedContract,
-          needClientGemini: false
-        }
+        data: generatedContract
       });
     }
 
-    return c.json({
-      success: true,
-      message: 'Chuẩn bị dữ liệu soạn thảo hợp đồng bằng AI',
-      data: {
-        needClientGemini: true,
-        prompt,
-        geminiApiKey,
-        geminiModel,
-        partner_name,
-        value,
-        start_date,
-        end_date
-      }
-    });
+    return c.json({ success: false, message: 'AI chưa thể soạn hợp đồng. Vui lòng thử lại.' }, 503);
   } catch (err) {
     return c.json({ success: false, message: err.message }, 500);
   }
@@ -2628,6 +2599,19 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm markdown \
 // ========================
 // 7. ATTENDANCE (CHẤM CÔNG)
 // ========================
+app.get('/api/attendance/today', async (c) => {
+  const { id, company_id: companyId } = c.get('user');
+  const date = getTodayFinanceDate();
+  const record = await c.env.DB.prepare(`
+    SELECT check_in, check_out, total_hours
+    FROM attendance
+    WHERE company_id = ? AND user_id = ? AND date = ?
+    ORDER BY check_in DESC, id DESC
+    LIMIT 1
+  `).bind(companyId, id, date).first();
+  return c.json({ success: true, data: { date, record } }, 200, { 'Cache-Control': 'no-store' });
+});
+
 app.get('/api/attendance', async (c) => {
   try {
     const { companyId, isSuperAdmin, userId } = getTenantContext(c);
@@ -3340,11 +3324,11 @@ async function initSettingsTable(db) {
       ['license_status', 'ACTIVE', 'LICENSE', 'Trạng thái bản quyền', new Date().toISOString()],
       ['license_activated_at', '', 'LICENSE', 'Thời gian kích hoạt bản quyền', new Date().toISOString()],
       // PAYMENT & BANKING (VIETQR)
-      ['bank_name', 'ACB - Ngân Hàng TMCP Á Châu', 'PAYMENT', 'Tên ngân hàng thụ hưởng thanh toán', new Date().toISOString()],
-      ['bank_code', 'ACB', 'PAYMENT', 'Mã viết tắt ngân hàng', new Date().toISOString()],
-      ['bank_bin', '970416', 'PAYMENT', 'Mã BIN ngân hàng chuẩn VietQR', new Date().toISOString()],
-      ['bank_account_number', '7909707', 'PAYMENT', 'Số tài khoản ngân hàng thụ hưởng', new Date().toISOString()],
-      ['bank_account_holder', 'PHAM MINH HIEU', 'PAYMENT', 'Họ tên chủ tài khoản thụ hưởng', new Date().toISOString()]
+      ['bank_name', '', 'PAYMENT', 'Tên ngân hàng thụ hưởng thanh toán', new Date().toISOString()],
+      ['bank_code', '', 'PAYMENT', 'Mã viết tắt ngân hàng', new Date().toISOString()],
+      ['bank_bin', '', 'PAYMENT', 'Mã BIN ngân hàng chuẩn VietQR', new Date().toISOString()],
+      ['bank_account_number', '', 'PAYMENT', 'Số tài khoản ngân hàng thụ hưởng', new Date().toISOString()],
+      ['bank_account_holder', '', 'PAYMENT', 'Họ tên chủ tài khoản thụ hưởng', new Date().toISOString()]
     ];
 
     for (const [key, val, cat, desc, upd] of defaults) {
@@ -3360,119 +3344,81 @@ async function initSettingsTable(db) {
 
 // Helper: Query license status from DB for a specific company tenant
 async function getLicenseStatus(db, companyId) {
-  try {
-    let tenant = null;
-    if (companyId && companyId !== 'ALL' && companyId !== 'SYSTEM') {
-      tenant = await db
-        .prepare('SELECT id, company_name, plan_code, license_status, start_date, expire_date FROM company_tenants WHERE id = ?')
-        .bind(companyId)
-        .first()
-        .catch(() => null);
-    }
+  const tenant = await db
+    .prepare('SELECT id, company_name, plan_code, license_status, expire_date FROM company_tenants WHERE id = ?')
+    .bind(companyId)
+    .first();
+  if (!tenant?.plan_code || !tenant.license_status) {
+    throw new Error('Company license is unavailable.');
+  }
 
-    const planCode = tenant?.plan_code || 'TRIAL_2M';
-    let licenseStatus = tenant?.license_status || 'ACTIVE';
-    const expireDate = tenant?.expire_date || null;
-    const companyName = tenant?.company_name || 'Doanh Nghiệp';
+  const { plan_code: planCode, expire_date: expireDate, company_name: companyName } = tenant;
+  let licenseStatus = tenant.license_status;
 
-    let isExpired = licenseStatus === 'EXPIRED' || licenseStatus === 'LOCKED';
-    let daysRemaining = null;
+  let isExpired = licenseStatus === 'EXPIRED' || licenseStatus === 'LOCKED';
+  let daysRemaining = null;
 
-    if (planCode === 'LIFETIME') {
-      daysRemaining = null;
-    } else if (expireDate) {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const exp = new Date(expireDate);
-      exp.setHours(0, 0, 0, 0);
-      const diffMs = exp.getTime() - today.getTime();
-      daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-      if (daysRemaining < 0 && licenseStatus !== 'LOCKED') {
-        isExpired = true;
-        licenseStatus = 'EXPIRED';
-      }
-    } else if (planCode === 'TRIAL_2M') {
-      daysRemaining = 60;
-    }
-
-    const isPaid = !isExpired && (planCode === 'ANNUAL_1Y' || planCode === 'ANNUAL_2Y' || planCode === 'LIFETIME');
-    const isTrial = !isExpired && planCode === 'TRIAL_2M';
-    const isDemo = isExpired || planCode === 'DEMO';
-
-    const maxAssets = isPaid ? Infinity : (isTrial ? 20 : 5);
-    const maxUsers = isPaid ? Infinity : (isTrial ? 3 : 2);
-    const maxContracts = isPaid ? Infinity : (isTrial ? 5 : 2);
-    const maxHandovers = isPaid ? Infinity : (isTrial ? 5 : 2);
-    const maxFinance = isPaid ? Infinity : (isTrial ? 10 : 5);
-    const maxDepartments = isPaid ? Infinity : (isTrial ? 1 : 1);
-
-    let planRow = null;
-    try {
-      planRow = await db.prepare('SELECT name, price, badge, features FROM pricing_plans WHERE code = ?').bind(planCode).first().catch(() => null);
-    } catch (_) {}
-
-    return {
-      tier: isPaid ? 'ENTERPRISE' : (isTrial ? 'TRIAL' : 'DEMO'),
-      isTrial,
-      isPaid,
-      isDemo,
-      isExpired,
-      plan_code: planCode,
-      plan_name: planRow?.name || (planCode === 'TRIAL_2M' ? 'Gói Dùng Thử 2 Tháng (Trial 60N)' : planCode === 'LIFETIME' ? 'Gói Vĩnh Viễn Trọn Đời' : 'Gói Tiêu Chuẩn 1 Năm'),
-      plan_price: planRow?.price || 0,
-      plan_badge: planRow?.badge || (isTrial ? 'Dùng Thử 0đ (Hạn Chế Quyền)' : 'Bản Quyền Đã Kích Hoạt'),
-      status: licenseStatus,
-      expire_date: expireDate,
-      days_remaining: daysRemaining,
-      company_id: companyId || 'comp_1',
-      company_name: companyName,
-      companyName: companyName,
-      limits: {
-        maxAssets,
-        maxUsers,
-        maxContracts,
-        maxHandovers,
-        maxFinance,
-        maxDepartments,
-        allowAutomatedEmails: isPaid,
-        allowTelegram: isPaid,
-        allowCustomStamp: isPaid,
-        unwatermarkedPrint: isPaid,
-        allowAdvancedBackup: isPaid
-      }
-    };
-  } catch (err) {
-    return {
-      tier: 'TRIAL',
-      isTrial: true,
-      isPaid: false,
-      isDemo: false,
-      isExpired: false,
-      plan_code: 'TRIAL_2M',
-      plan_name: 'Gói Dùng Thử 2 Tháng (Trial 60N)',
-      plan_price: 0,
-      plan_badge: 'Dùng Thử 0đ (Hạn Chế Quyền)',
-      status: 'ACTIVE',
-      expire_date: null,
-      days_remaining: 60,
-      company_id: companyId || 'comp_1',
-      company_name: 'Doanh Nghiệp',
-      companyName: 'Doanh Nghiệp',
-      limits: {
-        maxAssets: 20,
-        maxUsers: 3,
-        maxContracts: 5,
-        maxHandovers: 5,
-        maxFinance: 10,
-        maxDepartments: 1,
-        allowAutomatedEmails: false,
-        allowTelegram: false,
-        allowCustomStamp: false,
-        unwatermarkedPrint: false,
-        allowAdvancedBackup: false
-      }
+  if (planCode === 'LIFETIME') {
+    daysRemaining = null;
+  } else if (expireDate) {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const exp = new Date(expireDate);
+    exp.setHours(0, 0, 0, 0);
+    const diffMs = exp.getTime() - today.getTime();
+    daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+    if (daysRemaining < 0 && licenseStatus !== 'LOCKED') {
+      isExpired = true;
+      licenseStatus = 'EXPIRED';
     };
   }
+
+  const isPaid = !isExpired && (planCode === 'ANNUAL_1Y' || planCode === 'ANNUAL_2Y' || planCode === 'LIFETIME');
+  const isTrial = !isExpired && planCode === 'TRIAL_2M';
+  const isDemo = isExpired || planCode === 'DEMO';
+
+  const maxAssets = isPaid ? Infinity : (isTrial ? 20 : 5);
+  const maxUsers = isPaid ? Infinity : (isTrial ? 3 : 2);
+  const maxContracts = isPaid ? Infinity : (isTrial ? 5 : 2);
+  const maxHandovers = isPaid ? Infinity : (isTrial ? 5 : 2);
+  const maxFinance = isPaid ? Infinity : (isTrial ? 10 : 5);
+  const maxDepartments = isPaid ? Infinity : (isTrial ? 1 : 1);
+
+  let planRow = null;
+  try {
+    planRow = await db.prepare('SELECT name, price, badge, features FROM pricing_plans WHERE code = ?').bind(planCode).first().catch(() => null);
+  } catch (_) {}
+
+  return {
+    tier: isPaid ? 'ENTERPRISE' : (isTrial ? 'TRIAL' : 'DEMO'),
+    isTrial,
+    isPaid,
+    isDemo,
+    isExpired,
+    plan_code: planCode,
+    plan_name: planRow?.name || planCode,
+    plan_price: planRow?.price ?? null,
+    plan_badge: planRow?.badge || null,
+    status: licenseStatus,
+    expire_date: expireDate,
+    days_remaining: daysRemaining,
+    company_id: tenant.id,
+    company_name: companyName,
+    companyName: companyName,
+    limits: {
+      maxAssets,
+      maxUsers,
+      maxContracts,
+      maxHandovers,
+      maxFinance,
+      maxDepartments,
+      allowAutomatedEmails: isPaid,
+      allowTelegram: isPaid,
+      allowCustomStamp: isPaid,
+      unwatermarkedPrint: isPaid,
+      allowAdvancedBackup: isPaid
+    }
+  };
 }
 
 // ==========================================
@@ -3510,7 +3456,7 @@ app.get('/api/settings', async (c) => {
   const db = c.env.DB;
   const { companyId, isSuperAdmin } = getTenantContext(c);
   if (companyId === publicDemoCompany) {
-    return c.json({ success: true, data: { settings: { company_name: 'OMNI ASSETS Demo' }, raw: [] } });
+    return c.json({ success: true, data: { settings: { company_name: c.get('user').company_name }, raw: [] } });
   }
   await initSettingsTable(db);
   const { results } = await db.prepare('SELECT * FROM system_settings ORDER BY category, key').all();
@@ -4425,30 +4371,36 @@ app.get('/api/mail/templates', async (c) => {
 app.post('/api/ai/chat', async (c) => {
   try {
     const { companyId } = getTenantContext(c);
-    const { message, activeTab, userRole, userName } = await c.req.json().catch(() => ({}));
-    const q = (message || '').toLowerCase().trim();
+    const { message, activeTab } = (await c.req.json().catch(() => null)) || {};
+    if (typeof message !== 'string' || !message.trim()) {
+      return c.json({ success: false, message: 'Vui lòng nhập câu hỏi.' }, 400);
+    }
+    const q = message.toLowerCase().trim();
+    const user = c.get('user');
+    const can = await permissionsFor(c);
 
     // Query live context strictly for this tenant
-    const [assetsCount, tasksRes, tenantComp, tenantSettingsRes, sysSettingsRes] = await Promise.all([
-      c.env.DB.prepare('SELECT count(*) as count, sum(CASE WHEN status="MAINTENANCE" THEN 1 ELSE 0 END) as maint_count FROM assets WHERE company_id = ?').bind(companyId).first().catch(() => null),
-      c.env.DB.prepare('SELECT title, due_date, status, priority FROM tasks WHERE company_id = ? AND status != "COMPLETED" ORDER BY due_date ASC LIMIT 5').bind(companyId).all().catch(() => ({ results: [] })),
-      c.env.DB.prepare('SELECT company_name FROM company_tenants WHERE id = ?').bind(companyId).first().catch(() => null),
-      c.env.DB.prepare('SELECT key, value FROM company_settings WHERE company_id = ?').bind(companyId).all().catch(() => ({ results: [] })),
-      c.env.DB.prepare('SELECT key, value FROM system_settings').all().catch(() => ({ results: [] }))
+    const [assetsCount, tenantSettingsRes, sysSettingsRes] = await Promise.all([
+      can('assets_view') && companyId
+        ? c.env.DB.prepare('SELECT count(*) as count, coalesce(sum(CASE WHEN status = \'MAINTENANCE\' THEN 1 ELSE 0 END), 0) as maint_count FROM assets WHERE company_id = ?').bind(companyId).first()
+        : null,
+      c.env.DB.prepare('SELECT key, value FROM company_settings WHERE company_id = ?').bind(companyId).all(),
+      c.env.DB.prepare('SELECT key, value FROM system_settings').all()
     ]);
 
     const settingsMap = {};
     (sysSettingsRes?.results || []).forEach((r) => { settingsMap[r.key] = r.value; });
     (tenantSettingsRes?.results || []).forEach((r) => { settingsMap[r.key] = r.value; });
 
-    const compName = tenantComp?.company_name || settingsMap.company_name || (companyId === 'comp_1' ? 'OMNI ASSETS & LOGISTICS' : 'Doanh Nghiệp');
-    const workStart = settingsMap.work_start_time || '08:30';
-    const workEnd = settingsMap.work_end_time || '17:30';
-    const graceMin = settingsMap.late_grace_minutes || '15';
-    const workDays = settingsMap.work_days || 'Thứ 2 - Thứ 6';
+    const compName = user.company_name || 'doanh nghiệp trong phiên hiện tại';
+    const workStart = settingsMap.work_start_time || 'chưa có cấu hình';
+    const workEnd = settingsMap.work_end_time || 'chưa có cấu hình';
+    const graceMin = settingsMap.late_grace_minutes ? `${settingsMap.late_grace_minutes} phút` : 'chưa có cấu hình';
+    const workDays = settingsMap.work_days || 'chưa có cấu hình';
 
-    const geminiApiKey = (settingsMap.gemini_api_key || c.env?.GEMINI_API_KEY || '').trim();
-    const geminiModel = (settingsMap.gemini_model || c.env?.GEMINI_MODEL || 'gemini-flash-latest').trim();
+    const platformSettings = Object.fromEntries(sysSettingsRes.results.map(({ key, value }) => [key, value]));
+    const geminiApiKey = (platformSettings.gemini_api_key || c.env?.GEMINI_API_KEY || '').trim();
+    const geminiModel = (platformSettings.gemini_model || c.env?.GEMINI_MODEL || 'gemini-flash-latest').trim();
 
     // Lấy ngày giờ hiện tại theo giờ Việt Nam
     const nowVN = new Date();
@@ -4462,11 +4414,11 @@ Nhiệm vụ của bạn là tư vấn, giải đáp mọi thắc mắc và hư�
 Bối cảnh thời gian & hệ thống thực tế của doanh nghiệp ${compName}:
 - Thời gian hiện tại: ${currentTimeStr}, ${currentDateStr} (Giờ Việt Nam GMT+7).
 - Tên doanh nghiệp: ${compName}
-- Người đang trò chuyện: ${userName || 'Nhân sự'} (Vai trò hệ thống: ${userRole || 'STAFF'})
+- Người đang trò chuyện: ${user.name} (Vai trò hệ thống: ${user.role})
 - Tab người dùng đang đứng: '${activeTab || 'dashboard'}'
-- Quy định giờ làm việc: Vào ca lúc ${workStart}, Tan ca lúc ${workEnd}, Ân hạn đi muộn ${graceMin} phút, Lịch làm việc ${workDays}.
-- Tài sản của công ty: Đang quản lý ${assetsCount?.count || 0} tài sản (${assetsCount?.maint_count || 0} thiết bị đang bảo trì).
-- Công việc của công ty: Có ${tasksRes?.results?.length || 0} công việc đang theo dõi trong hệ thống.
+- Quy định giờ làm việc: Vào ca lúc ${workStart}, Tan ca lúc ${workEnd}, Ân hạn đi muộn ${graceMin}, Lịch làm việc ${workDays}.
+- Tài sản: ${assetsCount ? `${assetsCount.count} tài sản, ${assetsCount.maint_count} đang bảo trì` : 'không có dữ liệu được phép cung cấp trong phiên này'}.
+- Chỉ dùng dữ liệu đã cung cấp khi trả lời về doanh nghiệp. Báo rõ nếu thiếu dữ liệu.
 - Các phân hệ trên trang web:
   1. 'dashboard' (Tổng quan): Bảng điều khiển tài sản, thu chi, cảnh báo nhắc hạn của doanh nghiệp.
   2. 'assets' (Tài sản & Thiết bị): Quản lý máy móc, cấp phát, bảo trì, serial thiết bị.
@@ -4518,13 +4470,10 @@ Phong cách phản hồi của AI:
       suggestions = ['Quy định giờ chấm công', 'Cách xuất biên bản bàn giao A4', 'Giao việc cho phòng ban', 'Hướng dẫn quản lý tài sản'];
     }
 
-    let debugInfo = { keyLen: geminiApiKey.length, model: geminiModel };
-
     // 1. Gọi trực tiếp Google Gemini API bằng Key được cấu hình
     if (geminiApiKey) {
       try {
-        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${geminiApiKey}`;
-        debugInfo.url = geminiUrl.replace(geminiApiKey, 'KEY_MASKED');
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`;
         const geminiReq = await fetch(geminiUrl, {
           method: 'POST',
           headers: { 
@@ -4550,13 +4499,9 @@ Phong cách phản hồi của AI:
           })
         });
 
-        debugInfo.status = geminiReq.status;
-        debugInfo.statusText = geminiReq.statusText;
-
         if (geminiReq.ok) {
           const geminiData = await geminiReq.json();
           const candidate = geminiData.candidates?.[0];
-          debugInfo.candidate = candidate;
           const parts = candidate?.content?.parts || [];
           const textParts = parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text);
           const fullText = textParts.length > 0 ? textParts.join('\n\n') : parts.map(p => p.text).filter(Boolean).join('\n\n');
@@ -4564,39 +4509,17 @@ Phong cách phản hồi của AI:
             answer = fullText.trim();
           }
         } else {
-          const errText = await geminiReq.text();
-          debugInfo.errText = errText;
-          console.error(`Gemini API call failed with status ${geminiReq.status}:`, errText);
+          console.error(`Gemini API call failed with status ${geminiReq.status}`);
         }
       } catch (geminiError) {
-        debugInfo.exception = geminiError?.message || String(geminiError);
         console.error('Gemini API fetch error:', geminiError);
       }
     }
 
-    const needClientGemini = !answer;
-
-    // 2. Dự phòng thông minh nếu Gemini tạm thời chưa phản hồi
     if (!answer) {
-      answer = `Xin chào ${userName || 'bạn'}! Tôi là **OMNI-Bot** (Trợ lý AI tích hợp Google Gemini). \n\n` +
-        `Hiện tại kết nối mạng đến máy chủ AI của Google đang bị gián đoạn hoặc phản hồi chậm. Bạn vui lòng thử đặt lại câu hỏi sau vài giây, hoặc chọn nhanh các chủ đề bên dưới để tôi hỗ trợ nhé!`;
+      return c.json({ success: false, message: 'Chưa nhận được phản hồi từ dịch vụ AI. Vui lòng thử lại.' }, 503);
     }
-
-    return c.json({
-      success: true,
-      debug: debugInfo,
-      data: {
-        reply: answer,
-        needClientGemini,
-        geminiApiKey,
-        geminiModel,
-        candidateModels: ['gemini-flash-latest', 'gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-3.1-flash-lite'],
-        systemPrompt,
-        message,
-        suggestions,
-        navigateTab
-      }
-    });
+    return c.json({ success: true, data: { reply: answer, suggestions, navigateTab } });
   } catch (err) {
     return c.json({ success: false, message: err.message }, 500);
   }
@@ -4753,7 +4676,7 @@ app.get('/api/super-admin/overview', async (c) => {
     const usedKeys = await c.env.DB.prepare("SELECT count(*) as count FROM license_keys WHERE status = 'USED'").first('count') || 0;
 
     const totalRevenueRes = await c.env.DB.prepare("SELECT sum(amount) as total FROM license_orders WHERE payment_status IN ('PAID', 'COMPLETED')").first('total') || 0;
-    const totalOrders = await c.env.DB.prepare('SELECT count(*) as count FROM license_orders').first('count') || 0;
+    const totalOrders = await c.env.DB.prepare("SELECT count(*) as count FROM license_orders WHERE payment_status != 'AWAITING_TRANSFER'").first('count') || 0;
     const pendingOrdersCount = await c.env.DB.prepare("SELECT count(*) as count FROM license_orders WHERE payment_status = 'PENDING'").first('count') || 0;
 
     const planStats = await c.env.DB.prepare(`
@@ -4763,7 +4686,7 @@ app.get('/api/super-admin/overview', async (c) => {
     `).all();
 
     const recentOrders = await c.env.DB.prepare(`
-      SELECT * FROM license_orders 
+      SELECT * FROM license_orders WHERE payment_status != 'AWAITING_TRANSFER'
       ORDER BY created_at DESC 
       LIMIT 8
     `).all();
@@ -5151,7 +5074,7 @@ async function initPricingPlansTable(db) {
     `).run().catch(() => {});
 
     // Đảm bảo có Gói Dùng Thử 2 Tháng (TRIAL_2M)
-    const trialPlan = await db.prepare('SELECT id FROM pricing_plans WHERE code = "TRIAL_2M"').first().catch(() => null);
+    const trialPlan = await db.prepare('SELECT id FROM pricing_plans WHERE code = ?').bind('TRIAL_2M').first().catch(() => null);
     if (!trialPlan) {
       await db.prepare(`
         INSERT OR IGNORE INTO pricing_plans (id, code, name, duration_months, price, features, badge, is_active, created_at)
@@ -5167,7 +5090,7 @@ async function initPricingPlansTable(db) {
       ])).run().catch(() => {});
     }
 
-    const annual1y = await db.prepare('SELECT id FROM pricing_plans WHERE code = "ANNUAL_1Y"').first().catch(() => null);
+    const annual1y = await db.prepare('SELECT id FROM pricing_plans WHERE code = ?').bind('ANNUAL_1Y').first().catch(() => null);
     if (!annual1y) {
       await db.prepare(`
         INSERT OR IGNORE INTO pricing_plans (id, code, name, duration_months, price, features, badge, is_active, created_at)
@@ -5184,7 +5107,7 @@ async function initPricingPlansTable(db) {
       ])).run().catch(() => {});
     }
 
-    const annual2y = await db.prepare('SELECT id FROM pricing_plans WHERE code = "ANNUAL_2Y"').first().catch(() => null);
+    const annual2y = await db.prepare('SELECT id FROM pricing_plans WHERE code = ?').bind('ANNUAL_2Y').first().catch(() => null);
     if (!annual2y) {
       await db.prepare(`
         INSERT OR IGNORE INTO pricing_plans (id, code, name, duration_months, price, features, badge, is_active, created_at)
@@ -5198,7 +5121,7 @@ async function initPricingPlansTable(db) {
       ])).run().catch(() => {});
     }
 
-    const lifetime = await db.prepare('SELECT id FROM pricing_plans WHERE code = "LIFETIME"').first().catch(() => null);
+    const lifetime = await db.prepare('SELECT id FROM pricing_plans WHERE code = ?').bind('LIFETIME').first().catch(() => null);
     if (!lifetime) {
       await db.prepare(`
         INSERT OR IGNORE INTO pricing_plans (id, code, name, duration_months, price, features, badge, is_active, created_at)
@@ -5336,10 +5259,10 @@ app.delete('/api/super-admin/plans/:id', async (c) => {
 app.get('/api/super-admin/revenue-orders', async (c) => {
   try {
     const status = c.req.query('status');
-    let query = 'SELECT * FROM license_orders';
+    let query = "SELECT * FROM license_orders WHERE payment_status != 'AWAITING_TRANSFER'";
     const params = [];
     if (status) {
-      query += ' WHERE payment_status = ?';
+      query += ' AND payment_status = ?';
       params.push(status);
     }
     query += ' ORDER BY created_at DESC, order_date DESC';
@@ -5353,23 +5276,126 @@ app.get('/api/super-admin/revenue-orders', async (c) => {
   }
 });
 
-// 10. Tạo đơn hàng mới / xác nhận thu tiền
+const awaitingTransfer = 'AWAITING_TRANSFER';
+const orderPublicFields = 'id, company_name, plan_code, plan_name, duration_months, amount, order_date, payment_status';
+const getTransferReference = id => `OMNI${id.slice(4).replaceAll('-', '').toUpperCase()}`;
+
+app.post('/api/license/orders/prepare', async (c) => {
+  const { companyId } = getTenantContext(c);
+  const body = await c.req.json().catch(() => null);
+  if (typeof body?.plan_code !== 'string' || !body.plan_code.trim()) {
+    return c.json({ success: false, message: 'Vui lòng chọn gói dịch vụ.' }, 400);
+  }
+  const db = c.env.DB;
+  const findAwaitingOrder = () => db.prepare(`
+    SELECT ${orderPublicFields}, notes FROM license_orders
+    WHERE company_id = ? AND plan_code = ? AND payment_status = ?
+    ORDER BY created_at DESC, id DESC LIMIT 1
+  `).bind(companyId, body.plan_code, awaitingTransfer).first();
+
+  let order = await findAwaitingOrder();
+  if (!order) {
+    const { results } = await db.prepare(`
+      SELECT key, value FROM system_settings
+      WHERE key IN ('bank_name', 'bank_code', 'bank_bin', 'bank_account_number', 'bank_account_holder')
+    `).all();
+    const bank = Object.fromEntries(results.map(({ key, value }) => [key, typeof value === 'string' ? value.trim() : '']));
+    if (!/^\d{6}$/.test(bank.bank_bin) || !/^\d+$/.test(bank.bank_account_number) || !bank.bank_account_holder) {
+      return c.json({ success: false, message: 'Chưa có cấu hình chuyển khoản hợp lệ.' }, 503);
+    }
+
+    await initPricingPlansTable(db);
+    // The database fixes the price and serializes creation for the same tenant and plan.
+    await db.prepare(`
+      INSERT INTO license_orders (id, company_id, company_name, plan_code, plan_name, duration_months, amount, payment_status, order_date, notes)
+      SELECT ?, tenant.id, tenant.company_name, plan.code, plan.name,
+        CASE WHEN plan.code IN ('LIFETIME', 'LIFETIME_PRO') THEN 999 ELSE plan.duration_months END, plan.price, ?, ?, ?
+      FROM company_tenants AS tenant CROSS JOIN pricing_plans AS plan
+      WHERE tenant.id = ? AND plan.code = ? AND plan.is_active = 1 AND plan.price > 0 AND plan.duration_months > 0
+        AND NOT EXISTS (
+          SELECT 1 FROM license_orders
+          WHERE company_id = tenant.id AND plan_code = plan.code AND payment_status = ?
+        )
+    `).bind(`ord_${crypto.randomUUID()}`, awaitingTransfer, getTodayFinanceDate(), JSON.stringify(bank),
+      companyId, body.plan_code, awaitingTransfer).run();
+    order = await findAwaitingOrder();
+  }
+
+  if (!order) return c.json({ success: false, message: 'Gói dịch vụ hiện không khả dụng.' }, 404);
+  if (order.duration_months == null) {
+    await db.prepare(`
+      UPDATE license_orders SET duration_months = (
+        SELECT CASE WHEN code IN ('LIFETIME', 'LIFETIME_PRO') THEN 999 ELSE duration_months END
+        FROM pricing_plans WHERE code = ? AND duration_months > 0
+      ) WHERE id = ? AND payment_status = ? AND duration_months IS NULL
+    `).bind(order.plan_code, order.id, awaitingTransfer).run();
+    order = await findAwaitingOrder();
+    if (!order?.duration_months) return c.json({ success: false, message: 'Chưa xác định được thời hạn của đơn hàng.' }, 409);
+  }
+  const { notes, ...data } = order;
+  const bank = JSON.parse(notes);
+  const transferReference = getTransferReference(order.id);
+  const params = new URLSearchParams({
+    amount: String(order.amount),
+    addInfo: transferReference,
+    accountName: bank.bank_account_holder
+  });
+  return c.json({
+    success: true,
+    data: {
+      ...data,
+      bank,
+      transfer_reference: transferReference,
+      qr_url: `https://img.vietqr.io/image/${bank.bank_bin}-${bank.bank_account_number}-compact2.png?${params}`
+    }
+  }, 200, { 'Cache-Control': 'no-store' });
+});
+
+app.post('/api/license/orders/:id/confirm', async (c) => {
+  const { companyId } = getTenantContext(c);
+  const id = c.req.param('id');
+  const db = c.env.DB;
+  await db.prepare(`
+    UPDATE license_orders SET payment_status = 'PENDING', notes = ?
+    WHERE id = ? AND company_id = ? AND payment_status = ?
+  `).bind(`Nội dung chuyển khoản: ${getTransferReference(id)}`, id, companyId, awaitingTransfer).run();
+
+  const order = await db.prepare(`SELECT ${orderPublicFields} FROM license_orders WHERE id = ? AND company_id = ?`)
+    .bind(id, companyId).first();
+  if (!order) return c.json({ success: false, message: 'Không tìm thấy đơn hàng.' }, 404);
+  if (!['PENDING', 'PAID', 'COMPLETED'].includes(order.payment_status)) {
+    return c.json({ success: false, message: 'Đơn hàng hiện không thể xác nhận.' }, 409);
+  }
+  return c.json({ success: true, data: order });
+});
+
+// Legacy clients submit an unquoted order after transfer.
 app.post('/api/license/orders', async (c) => {
   const { companyId } = getTenantContext(c);
-  const { plan_code, notes } = await c.req.json().catch(() => ({}));
+  const { plan_code, notes } = (await c.req.json().catch(() => null)) || {};
   const db = c.env.DB;
   await initPricingPlansTable(db);
-  const plan = await db.prepare('SELECT code, name, price FROM pricing_plans WHERE code = ? AND is_active = 1')
+  const plan = await db.prepare('SELECT code, name, duration_months, price FROM pricing_plans WHERE code = ? AND is_active = 1')
     .bind(typeof plan_code === 'string' ? plan_code : '').first();
   const company = await db.prepare('SELECT company_name FROM company_tenants WHERE id = ?').bind(companyId).first();
   if (!plan || !company || !(plan.price > 0)) {
     return c.json({ success: false, message: 'Gói dịch vụ hoặc doanh nghiệp không hợp lệ.' }, 400);
   }
   const id = 'ord_' + crypto.randomUUID();
-  await db.prepare(`INSERT INTO license_orders (id, company_id, company_name, plan_code, plan_name, amount, payment_status, order_date, notes)
-    VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`)
-    .bind(id, companyId, company.company_name, plan.code, plan.name, plan.price, getTodayFinanceDate(), typeof notes === 'string' ? notes.slice(0, 500) : '').run();
-  return c.json({ success: true, data: { id } }, 201);
+  const orderDate = getTodayFinanceDate();
+  const duration = ['LIFETIME', 'LIFETIME_PRO'].includes(plan.code) ? 999 : plan.duration_months;
+  await db.prepare(`INSERT INTO license_orders (id, company_id, company_name, plan_code, plan_name, duration_months, amount, payment_status, order_date, notes)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`)
+    .bind(id, companyId, company.company_name, plan.code, plan.name, duration, plan.price, orderDate, typeof notes === 'string' ? notes.slice(0, 500) : '').run();
+  return c.json({ success: true, data: {
+    id,
+    company_name: company.company_name,
+    plan_name: plan.name,
+    duration_months: duration,
+    amount: plan.price,
+    order_date: orderDate,
+    payment_status: 'PENDING'
+  } }, 201);
 });
 
 app.post('/api/super-admin/orders', async (c) => {
@@ -5447,20 +5473,20 @@ app.put('/api/super-admin/orders/:id/approve', async (c) => {
 
     // Tính toán ngày hết hạn mới
     let newExpireDate = null;
-    if (order.plan_code === 'LIFETIME' || order.plan_code === 'LIFETIME_PRO') {
+    const months = order.duration_months ?? plan?.duration_months ?? (order.plan_code === 'ANNUAL_2Y' ? 24 : 12);
+    if (!Number.isInteger(months) || months < 1) {
+      return c.json({ success: false, message: 'Thời hạn gói trong đơn hàng không hợp lệ.' }, 409);
+    }
+    if (months >= 999 || (order.duration_months == null && ['LIFETIME', 'LIFETIME_PRO'].includes(order.plan_code))) {
       newExpireDate = null;
     } else {
-      const months = plan?.duration_months || (order.plan_code === 'ANNUAL_2Y' ? 24 : 12);
-      const today = new Date();
-      let baseDate = today;
-      if (tenant?.expire_date && tenant?.license_status === 'ACTIVE') {
-        const existingExp = new Date(tenant.expire_date);
-        if (existingExp > today) {
-          baseDate = existingExp;
-        }
-      }
-      baseDate.setMonth(baseDate.getMonth() + months);
-      newExpireDate = baseDate.toISOString().slice(0, 10);
+      const today = getTodayFinanceDate();
+      const existingExpiry = typeof tenant.expire_date === 'string' ? tenant.expire_date.slice(0, 10) : '';
+      const base = tenant.license_status === 'ACTIVE' && /^\d{4}-\d{2}-\d{2}$/.test(existingExpiry)
+        && existingExpiry > today ? existingExpiry : today;
+      const [year, month, day] = base.split('-').map(Number);
+      const lastDay = new Date(Date.UTC(year, month + months, 0)).getUTCDate();
+      newExpireDate = new Date(Date.UTC(year, month - 1 + months, Math.min(day, lastDay))).toISOString().slice(0, 10);
     }
 
     const approvedNote = (order.notes || '') + ' [Đã duyệt & kích hoạt lúc ' + new Date().toLocaleString('vi-VN') + ']';
@@ -5573,7 +5599,7 @@ app.get('/api/reminders/status', async (c) => {
       data: {
         cronSchedule: '06:00 AM hàng ngày (UTC+7)',
         cronExpression: '0 23 * * * (UTC)',
-        lastRefreshedAt: s?.value || '06:00:00 hôm nay',
+        lastRefreshedAt: s?.value || null,
         lastUpdatedAt: s?.updated_at || null,
         status: 'ACTIVE'
       }

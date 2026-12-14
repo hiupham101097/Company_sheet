@@ -36,13 +36,17 @@ if (missing.size || companySettings.results.length === 0) {
     (statement, table) => missing.has(table) ? statement : '');
   execute('--command', pendingMigration);
 }
-const [tasks, users] = execute('--command', `SELECT name FROM pragma_table_info('tasks') WHERE name = 'urgency';
-  SELECT name FROM pragma_table_info('users') WHERE name = 'password'`);
+const [tasks, users, orders] = execute('--command', `SELECT name FROM pragma_table_info('tasks') WHERE name = 'urgency';
+  SELECT name FROM pragma_table_info('users') WHERE name = 'password';
+  SELECT name FROM pragma_table_info('license_orders') WHERE name = 'duration_months'`);
 if (tasks.results.length === 0) {
   execute('--command', 'ALTER TABLE tasks ADD COLUMN urgency TEXT');
 }
 if (users.results.length === 0) {
   execute('--command', "ALTER TABLE users ADD COLUMN password TEXT NOT NULL DEFAULT ''");
+}
+if (orders.results.length === 0) {
+  execute('--command', 'ALTER TABLE license_orders ADD COLUMN duration_months INTEGER');
 }
 execute('--file', 'server/config/0002_release_auth.sql');
 execute('--file', 'server/config/public_demo.sql');

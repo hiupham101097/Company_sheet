@@ -224,6 +224,7 @@ export function AssetManager({
           <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
+            aria-label="Tìm tài sản"
             placeholder="Tìm theo tên, mã tài sản, người giữ..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
@@ -231,6 +232,8 @@ export function AssetManager({
           />
           {searchTerm && (
             <button
+              type="button"
+              aria-label="Xóa từ khóa tìm tài sản"
               onClick={() => setSearchTerm('')}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
             >
@@ -240,7 +243,7 @@ export function AssetManager({
         </div>
 
         {/* Status Filter Chips */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 scrollbar-none">
+        <div className="flex flex-wrap items-center gap-1.5 pb-1 md:pb-0">
           {['ALL', 'IN_USE', 'AVAILABLE', 'MAINTENANCE', 'BROKEN'].map((st) => {
             const isSelected = statusFilter === st;
             const count = getStatusCount(st);
@@ -249,6 +252,8 @@ export function AssetManager({
             return (
               <button
                 key={st}
+                type="button"
+                aria-pressed={isSelected}
                 onClick={() => setStatusFilter(st)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 ${
                   isSelected
@@ -271,9 +276,9 @@ export function AssetManager({
       </div>
 
       {/* Assets List: Mobile Cards + Desktop Table */}
-      <div className="space-y-3">
+      <div className="asset-results space-y-3">
         {/* Mobile View: Clean Responsive Cards (No Squishing!) */}
-        <div className="block md:hidden space-y-3">
+        <div className="asset-results-cards space-y-3">
           {filteredAssets.length === 0 ? (
             <div className="p-8 text-center text-slate-400 bg-white rounded-2xl border border-pastel-200/80 shadow-xs">
               <Laptop size={32} className="mx-auto text-slate-300 mb-2" />
@@ -351,7 +356,7 @@ export function AssetManager({
         </div>
 
         {/* Desktop View: Full Table with forced horizontal scroll */}
-        <div className="hidden md:block bg-white rounded-3xl border border-pastel-200/80 shadow-soft overflow-hidden">
+        <div className="asset-results-table bg-white rounded-2xl border border-pastel-200/80 shadow-soft overflow-hidden">
           <div className="w-full overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-600" style={{ minWidth: '880px' }}>
               <thead className="bg-pastel-50/70 text-slate-700 font-bold uppercase text-[11px] tracking-wider border-b border-pastel-100">

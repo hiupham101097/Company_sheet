@@ -21,7 +21,7 @@ export function TaskManager({
   tasks = [], 
   users = [], 
   onRefresh, 
-  currentUserId = 'usr_1',
+  currentUserId,
   currentUser,
   userRole = 'ADMIN',
   companySettings
@@ -268,7 +268,16 @@ export function TaskManager({
           <div className="col-span-full py-16 text-center bg-white rounded-3xl border border-pastel-200/80">
             <CheckCircle2 size={36} className="mx-auto text-pastel-400 mb-2" />
             <p className="text-xs font-semibold text-slate-700">Không có công việc nào trong danh mục hoặc phòng ban này.</p>
-            <p className="text-[11px] text-slate-400 mt-0.5">Nhấn "Giao Việc Mới" để thiết lập nhiệm vụ cho nhân sự phòng ban</p>
+            {filterTab !== 'ALL' || selectedDept !== 'ALL' ? (
+              <button type="button" onClick={() => {
+                setFilterTab('ALL');
+                setSelectedDept('ALL');
+              }} className="mt-3 min-h-11 rounded-lg border border-pastel-300 px-4 text-sm font-semibold text-pastel-700 hover:bg-pastel-50 focus-visible:ring-2 focus-visible:ring-pastel-600">
+                Xóa bộ lọc
+              </button>
+            ) : canCreate ? (
+              <p className="mt-1 text-sm text-slate-600">Bạn có thể tạo nhiệm vụ bằng nút Giao việc mới.</p>
+            ) : null}
           </div>
         ) : (
           filteredTasks.map((task) => {

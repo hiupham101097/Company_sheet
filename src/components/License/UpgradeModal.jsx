@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import {
   X,
   Crown,
@@ -16,17 +16,29 @@ import {
   ArrowRight,
   Zap,
   Building2,
-  Package,
   MessageCircle,
   ArrowLeft,
   AlertTriangle
 } from 'lucide-react';
 import { api } from '../../services/api';
 
+function getPlanFeatures(value) {
+  let features = value;
+  if (typeof value === 'string') {
+    try {
+      features = JSON.parse(value);
+    } catch {
+      features = [value];
+    }
+  }
+  return Array.isArray(features) ? features.filter(feature => typeof feature === 'string' && feature.trim()) : [];
+}
+
 export function UpgradeModal({
   isOpen,
   onClose,
   licenseInfo,
+  supportContact,
   onLicenseUpdated,
   triggerReason,
   currentUser,
@@ -37,7 +49,7 @@ export function UpgradeModal({
   const isFreeTrial = (licenseInfo?.isTrial || licenseInfo?.plan_code === 'TRIAL_2M') && !licenseInfo?.isExpired;
   // Số ngày trial thực tế từ API (days_total hoặc trial_days), không hardcode
   const trialTotalDays = licenseInfo?.days_total || licenseInfo?.trial_days || licenseInfo?.duration_days || null;
-  const isPaidPlan = !licenseInfo?.isTrial && !licenseInfo?.isDemo && licenseInfo?.plan_code !== 'TRIAL_2M' && licenseInfo?.plan_code !== 'DEMO' && !licenseInfo?.isExpired;
+  const isPaidPlan = Boolean(licenseInfo && !licenseInfo.isTrial && !licenseInfo.isDemo && licenseInfo.plan_code !== 'TRIAL_2M' && licenseInfo.plan_code !== 'DEMO' && !licenseInfo.isExpired);
   const isExpiredDemo = licenseInfo?.isExpired || (licenseInfo?.isDemo && !licenseInfo?.isTrial);
   const isLifetime = licenseInfo?.plan_code === 'LIFETIME';
 
@@ -56,22 +68,33 @@ export function UpgradeModal({
   const [successMsg, setSuccessMsg] = useState('');
   const [copiedStk, setCopiedStk] = useState(false);
   const [copiedSyntax, setCopiedSyntax] = useState(false);
-  const [bankConfig, setBankConfig] = useState({
-    bank_name: 'ACB - Ngân Hàng TMCP Á Châu',
-    bank_code: 'ACB',
-    bank_bin: '970416',
-    bank_account_number: '7909707',
-    bank_account_holder: 'PHAM MINH HIEU'
-  });
+  const [plansError, setPlansError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [paymentOrder, setPaymentOrder] = useState(null);
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
+  const [paymentError, setPaymentError] = useState('');
+  const [failedQrUrl, setFailedQrUrl] = useState(null);
 
   const modalBodyRef = useRef(null);
+  const dialogRef = useRef(null);
+  const dialogTitle = useId();
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!isOpen || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [isOpen]);
+
+  const closeUpgrade = () => {
+    setPaymentOrder(null);
+    dialogRef.current?.close();
+    onClose();
+  };
 
   const scrollToTop = () => {
-    setTimeout(() => {
-      if (modalBodyRef.current) {
-        modalBodyRef.current.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-    }, 60);
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    modalBodyRef.current?.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
   };
 
   const switchTab = (tab) => {
@@ -79,74 +102,61 @@ export function UpgradeModal({
     scrollToTop();
   };
 
-  // Nạp 100% danh mục gói cước & cấu hình thanh toán từ API máy chủ Cloudflare D1
   useEffect(() => {
-    if (isOpen) {
-      setLoadingPlans(true);
-      const fetchPlans = api.getPlans ? api.getPlans() : api.getSuperAdminPlans();
+    if (!isOpen) return;
+    let stale = false;
+    setLoadingPlans(true);
+    setPlansError('');
+    api.getPlans().then(response => {
+      if (stale) return;
+      if (!response.success || !Array.isArray(response.data)) throw new Error();
+      const sorted = response.data.filter(plan => plan.is_active)
+        .sort((a, b) => Number(b.code === 'TRIAL_2M') - Number(a.code === 'TRIAL_2M') || a.price - b.price);
+      setPlans(sorted);
+    }).catch(() => {
+      if (stale) return;
+      setPlans([]);
+      setPlansError('Không tải được danh mục gói cước.');
+    }).finally(() => {
+      if (!stale) setLoadingPlans(false);
+    });
+    return () => { stale = true; };
+  }, [isOpen, loadAttempt]);
 
-      Promise.all([
-        fetchPlans.catch((err) => {
-          console.error('Lỗi khi tải gói cước từ API:', err);
-          return { data: [] };
-        }),
-        api.getSettings().catch(() => ({ data: { settings: {} } }))
-      ])
-        .then(([plansRes, settingsRes]) => {
-          if (plansRes?.data && Array.isArray(plansRes.data) && plansRes.data.length > 0) {
-            const activePlans = plansRes.data.filter((p) => p.is_active);
-            if (activePlans.length > 0) {
-              const sorted = [...activePlans].sort((a, b) => {
-                if (a.code === 'TRIAL_2M') return -1;
-                if (b.code === 'TRIAL_2M') return 1;
-                return (a.price || 0) - (b.price || 0);
-              });
-              setPlans(sorted);
-              const popular = sorted.find((p) => p.badge?.includes('Phổ biến') || p.code === 'ANNUAL_1Y') || sorted.find((p) => p.code !== 'TRIAL_2M') || sorted[0];
-              setSelectedPlan(popular);
-            }
-          }
-
-          if (settingsRes?.data?.settings) {
-            const s = settingsRes.data.settings;
-            setBankConfig((prev) => ({
-              ...prev,
-              bank_name: s.bank_name || prev.bank_name,
-              bank_code: s.bank_code || prev.bank_code,
-              bank_bin: s.bank_bin || prev.bank_bin,
-              bank_account_number: s.bank_account_number || prev.bank_account_number,
-              bank_account_holder: s.bank_account_holder || prev.bank_account_holder
-            }));
-          }
-        })
-        .finally(() => {
-          setLoadingPlans(false);
-        });
-    }
-  }, [isOpen]);
+  const paymentPlanCode = selectedPlan?.price > 0 ? selectedPlan.code : null;
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'payment' || !paymentPlanCode || paymentCompleted) return;
+    let stale = false;
+    setPaymentError('');
+    setFailedQrUrl(null);
+    api.prepareLicenseOrder(paymentPlanCode).then(response => {
+      if (stale) return;
+      if (!response.success || !response.data?.id || !response.data.qr_url) throw new Error('Phản hồi đơn hàng chưa đầy đủ.');
+      setPaymentOrder(response.data);
+    }).catch(error => {
+      if (!stale) setPaymentError(error.message || 'Không tải được thông tin chuyển khoản.');
+    });
+    return () => { stale = true; };
+  }, [isOpen, activeTab, paymentPlanCode, paymentCompleted, quoteAttempt]);
 
   if (!isOpen) return null;
 
+  const bankConfig = paymentOrder?.bank;
+  const qrUrl = paymentOrder?.qr_url;
+  const transferSyntax = paymentOrder?.transfer_reference;
   const formatCurrency = (val) => {
     return `${(Number(val) || 0).toLocaleString('vi-VN')} VNĐ`;
   };
 
   const handleCopyStk = () => {
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(bankConfig.bank_account_number || '7909707');
+    if (bankConfig && navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(bankConfig.bank_account_number);
       setCopiedStk(true);
       setTimeout(() => setCopiedStk(false), 2000);
     }
   };
 
   const resolvedOrgName = propCompanyName || licenseInfo?.company_name || licenseInfo?.companyName || licenseInfo?.organization || currentUser?.company_name || 'DOANH NGHIEP';
-  const cleanOrg = (resolvedOrgName)
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .toUpperCase()
-    .slice(0, 15);
-  const transferSyntax = `OMNI ${cleanOrg} ${selectedPlan?.code || ''}`.trim();
 
   const handleCopySyntax = () => {
     if (navigator?.clipboard?.writeText) {
@@ -159,6 +169,8 @@ export function UpgradeModal({
   // Chọn gói cước
   const handleSelectPlan = (plan) => {
     setSelectedPlan(plan);
+    setPaymentOrder(null);
+    setPaymentError('');
     setPaymentCompleted(false);
     if (plan.price === 0) {
       if (licenseInfo?.canResetDemo) handleResetDemo();
@@ -167,32 +179,23 @@ export function UpgradeModal({
     }
     // Gói có phí: CHUYỂN SANG MÀN THANH TOÁN
     setActiveTab('payment');
+    setQuoteAttempt(count => count + 1);
     scrollToTop();
   };
 
   // Người dùng xác nhận đã chuyển khoản
   const handleConfirmPayment = async () => {
-    if (!selectedPlan) return;
+    if (!paymentOrder?.id || submittingPayment) return;
     try {
       setSubmittingPayment(true);
-      const companyName = propCompanyName || licenseInfo?.company_name || licenseInfo?.companyName || licenseInfo?.organization || currentUser?.company_name || 'Khách Hàng Doanh Nghiệp';
+      setPaymentError('');
+      const order = await api.confirmLicenseOrder(paymentOrder.id);
 
-      const order = await api.createLicenseOrder({
-        plan_code: selectedPlan.code,
-        notes: `Khách quét VietQR chuyển khoản gói: ${selectedPlan.name} (${formatCurrency(selectedPlan.price)}). Cú pháp: ${transferSyntax}. Chờ Admin kiểm tra sao kê & duyệt kích hoạt.`
-      });
-
-      setCreatedOrder({
-        id: order.data.id,
-        company_name: companyName,
-        plan_name: selectedPlan.name,
-        amount: selectedPlan.price,
-        date: new Date().toLocaleDateString('vi-VN')
-      });
+      setCreatedOrder(order.data);
       setPaymentCompleted(true);
       scrollToTop();
     } catch (err) {
-      alert(err.message || 'Lỗi khi gửi xác nhận thanh toán');
+      setPaymentError(err.message || 'Lỗi khi gửi xác nhận thanh toán');
     } finally {
       setSubmittingPayment(false);
     }
@@ -219,7 +222,7 @@ export function UpgradeModal({
           onLicenseUpdated(res.data);
         }
         setTimeout(() => {
-          onClose();
+          closeUpgrade();
           setSuccessMsg('');
         }, 1800);
       } else {
@@ -248,7 +251,7 @@ export function UpgradeModal({
         setSuccessMsg('Đã chuyển về bản Demo thành công!');
         setTimeout(() => {
           setSuccessMsg('');
-          onClose();
+          closeUpgrade();
         }, 1200);
       }
     } catch (err) {
@@ -259,7 +262,16 @@ export function UpgradeModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={dialogTitle}
+      onCancel={event => {
+        event.preventDefault();
+        closeUpgrade();
+      }}
+      className="fixed inset-0 m-0 h-full w-full max-h-none max-w-none overflow-y-auto bg-transparent p-0 backdrop:bg-slate-900/60"
+    >
+    <div className="flex min-h-full items-center justify-center p-3 sm:p-4">
       <div className="relative w-full max-w-6xl xl:max-w-7xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh]">
 
         {/* Header gradient banner */}
@@ -309,7 +321,7 @@ export function UpgradeModal({
                   ) : null}
                 </div>
 
-                <h3 className="text-lg md:text-xl font-black mt-1 text-white leading-tight">
+                <h3 id={dialogTitle} className="text-lg md:text-xl font-black mt-1 text-white leading-tight">
                   {isPaidPlan
                     ? `Bản Quyền Đã Kích Hoạt • ${licenseInfo?.plan_name}`
                     : isFreeTrial
@@ -327,7 +339,8 @@ export function UpgradeModal({
             </div>
 
             <button
-              onClick={onClose}
+              type="button"
+              onClick={closeUpgrade}
               className="p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/20 transition-colors shrink-0 ml-2 cursor-pointer"
               title="Đóng cửa sổ"
             >
@@ -345,44 +358,44 @@ export function UpgradeModal({
 
         {/* 3 BƯỚC ĐIỀU HƯỚNG */}
         <div className="px-6 pt-3 pb-2.5 bg-slate-50 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-700/80 shrink-0">
-          <div className="flex items-center gap-1.5 p-1 bg-slate-200/70 dark:bg-slate-900/70 rounded-2xl overflow-x-auto">
+          <div role="group" aria-label="Các bước mua và kích hoạt bản quyền" className="grid grid-cols-3 gap-1 rounded-xl bg-slate-200/70 p-1 dark:bg-slate-900/70">
             <button
               type="button"
               onClick={() => switchTab('plans')}
-              className={`flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap flex-1 cursor-pointer ${
+              aria-pressed={activeTab === 'plans'}
+              className={`min-h-11 rounded-lg px-1 text-center text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-indigo-600 sm:text-sm ${
                 activeTab === 'plans'
                   ? 'bg-white text-indigo-700 shadow-sm dark:bg-slate-800 dark:text-indigo-400'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 hover:bg-white/50 dark:hover:bg-slate-800/50'
               }`}
             >
-              <Package className="w-4 h-4 text-purple-600" />
-              <span>Bảng Giá &amp; Gói Cước</span>
+              Chọn gói
             </button>
 
             <button
               type="button"
               onClick={() => switchTab('payment')}
-              className={`flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap flex-1 cursor-pointer ${
+              aria-pressed={activeTab === 'payment'}
+              className={`min-h-11 rounded-lg px-1 text-center text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-indigo-600 sm:text-sm ${
                 activeTab === 'payment'
                   ? 'bg-white text-indigo-700 shadow-sm dark:bg-slate-800 dark:text-indigo-400'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 hover:bg-white/50 dark:hover:bg-slate-800/50'
               }`}
             >
-              <CreditCard className="w-4 h-4 text-emerald-600" />
-              <span>Thanh Toán VietQR</span>
+              Thanh toán
             </button>
 
             <button
               type="button"
               onClick={() => switchTab('activate')}
-              className={`flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap flex-1 cursor-pointer ${
+              aria-pressed={activeTab === 'activate'}
+              className={`min-h-11 rounded-lg px-1 text-center text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-indigo-600 sm:text-sm ${
                 activeTab === 'activate'
                   ? 'bg-white text-indigo-700 shadow-sm dark:bg-slate-800 dark:text-indigo-400'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 hover:bg-white/50 dark:hover:bg-slate-800/50'
               }`}
             >
-              <Key className="w-4 h-4 text-amber-500" />
-              <span>Nhập Mã Kích Hoạt Key</span>
+              Nhập mã
             </button>
           </div>
         </div>
@@ -497,6 +510,11 @@ export function UpgradeModal({
                   <div className="w-9 h-9 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
                   <span className="text-xs font-bold text-slate-500">Đang tải danh sách gói cước trực tiếp từ máy chủ Cloudflare D1...</span>
                 </div>
+              ) : plansError ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+                  <p role="alert">{plansError}</p>
+                  <button type="button" onClick={() => setLoadAttempt(count => count + 1)} className="min-h-11 rounded-lg border border-rose-200 bg-white px-4 font-semibold focus-visible:ring-2 focus-visible:ring-rose-600">Thử lại</button>
+                </div>
               ) : plans.length === 0 ? (
                 <div className="py-12 text-center text-xs font-medium text-slate-500 bg-slate-50 rounded-2xl border border-slate-200">
                   Chưa có gói cước nào được kích hoạt trên hệ thống.
@@ -504,12 +522,7 @@ export function UpgradeModal({
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                   {plans.map((p) => {
-                    let featureList = [];
-                    try {
-                      featureList = typeof p.features === 'string' ? JSON.parse(p.features) : p.features || [];
-                    } catch {
-                      featureList = p.features ? [p.features] : [];
-                    }
+                    const featureList = getPlanFeatures(p.features);
                     const isFree = p.price === 0 || p.code === 'TRIAL_2M';
                     const isLifetime = p.code === 'LIFETIME' || p.duration_months >= 999;
                     const isPopular = p.badge?.includes('Phổ biến') || p.code === 'ANNUAL_1Y';
@@ -745,137 +758,14 @@ export function UpgradeModal({
                           ))}
                         </tr>
                         <tr>
-                          <td className="p-3 font-bold text-slate-800">Hạn mức Tài sản &amp; Thiết bị</td>
-                          {plans.map((p) => {
-                            const isFree = p.price === 0 || p.code === 'TRIAL_2M';
-                            return (
-                              <td
-                                key={p.id || p.code}
-                                className={`p-3 text-center font-bold ${
-                                  isFree ? 'text-rose-600 bg-amber-50/30 border-x border-slate-100' : 'text-emerald-600'
-                                }`}
-                              >
-                                {isFree ? 'Tối đa 20 tài sản' : 'Không giới hạn (∞)'}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                        <tr>
-                          <td className="p-3 font-bold text-slate-800">Hạn mức Tài khoản Nhân sự</td>
-                          {plans.map((p) => {
-                            const isFree = p.price === 0 || p.code === 'TRIAL_2M';
-                            return (
-                              <td
-                                key={p.id || p.code}
-                                className={`p-3 text-center font-bold ${
-                                  isFree ? 'text-rose-600 bg-amber-50/30 border-x border-slate-100' : 'text-emerald-600'
-                                }`}
-                              >
-                                {isFree ? 'Tối đa 3 tài khoản' : 'Không giới hạn (∞)'}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                        <tr>
-                          <td className="p-3 font-bold text-slate-800">Hợp đồng &amp; Biên bản bàn giao</td>
-                          {plans.map((p) => {
-                            const isFree = p.price === 0 || p.code === 'TRIAL_2M';
-                            return (
-                              <td
-                                key={p.id || p.code}
-                                className={`p-3 text-center font-bold ${
-                                  isFree ? 'text-rose-600 bg-amber-50/30 border-x border-slate-100' : 'text-emerald-600'
-                                }`}
-                              >
-                                {isFree ? 'Tối đa 5 HĐ & 5 BBBG' : 'Không giới hạn (∞)'}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                        <tr>
-                          <td className="p-3 font-bold text-slate-800">Phòng ban quản trị</td>
-                          {plans.map((p) => {
-                            const isFree = p.price === 0 || p.code === 'TRIAL_2M';
-                            return (
-                              <td
-                                key={p.id || p.code}
-                                className={`p-3 text-center font-bold ${
-                                  isFree ? 'text-rose-600 bg-amber-50/30 border-x border-slate-100' : 'text-emerald-600'
-                                }`}
-                              >
-                                {isFree ? 'Cố định 1 phòng ban' : 'Không giới hạn'}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                        <tr>
-                          <td className="p-3 font-bold text-slate-800">Tự động gửi Email 6:00 AM</td>
-                          {plans.map((p) => {
-                            const isFree = p.price === 0 || p.code === 'TRIAL_2M';
-                            return (
-                              <td
-                                key={p.id || p.code}
-                                className={`p-3 text-center font-bold ${
-                                  isFree ? 'text-slate-400 bg-amber-50/30 border-x border-slate-100' : 'text-emerald-600'
-                                }`}
-                              >
-                                {isFree ? '❌ Bị khóa' : '✅ Mở khóa'}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                        <tr>
-                          <td className="p-3 font-bold text-slate-800">Tích hợp Telegram Bot cảnh báo</td>
-                          {plans.map((p) => {
-                            const isFree = p.price === 0 || p.code === 'TRIAL_2M';
-                            return (
-                              <td
-                                key={p.id || p.code}
-                                className={`p-3 text-center font-bold ${
-                                  isFree ? 'text-slate-400 bg-amber-50/30 border-x border-slate-100' : 'text-emerald-600'
-                                }`}
-                              >
-                                {isFree ? '❌ Bị khóa' : '✅ Mở khóa'}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                        <tr>
-                          <td className="p-3 font-bold text-slate-800">In Biên bản A4 chuẩn đóng mộc dấu đỏ</td>
-                          {plans.map((p) => {
-                            const isFree = p.price === 0 || p.code === 'TRIAL_2M';
-                            return (
-                              <td
-                                key={p.id || p.code}
-                                className={`p-3 text-center font-bold ${
-                                  isFree ? 'text-amber-700 bg-amber-50/30 border-x border-slate-100' : 'text-emerald-600'
-                                }`}
-                              >
-                                {isFree ? 'Có watermark thử nghiệm' : '✅ Chuẩn mộc dấu đỏ'}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                        <tr>
-                          <td className="p-3 font-bold text-slate-800">Hỗ trợ kỹ thuật &amp; Hóa đơn VAT</td>
-                          {plans.map((p) => {
-                            const isFree = p.price === 0 || p.code === 'TRIAL_2M';
-                            const isLifetime = p.code === 'LIFETIME' || p.duration_months >= 999;
-                            return (
-                              <td
-                                key={p.id || p.code}
-                                className={`p-3 text-center font-medium ${
-                                  isFree
-                                    ? 'text-slate-500 bg-amber-50/30 border-x border-slate-100'
-                                    : isLifetime
-                                    ? 'text-emerald-700 font-bold bg-emerald-50/20'
-                                    : 'text-slate-800 font-bold'
-                                }`}
-                              >
-                                {isFree ? 'Hỗ trợ cộng đồng' : isLifetime ? 'Hỗ trợ VIP 1-1 + VAT' : 'Hỗ trợ 24/7 + VAT'}
-                              </td>
-                            );
-                          })}
+                          <th scope="row" className="p-3 text-slate-800">Quyền lợi theo gói</th>
+                          {plans.map(plan => (
+                            <td key={plan.id || plan.code} className="p-3 align-top whitespace-normal">
+                              <ul className="list-disc space-y-2 pl-4">
+                                {getPlanFeatures(plan.features).map((feature, index) => <li key={index}>{feature}</li>)}
+                              </ul>
+                            </td>
+                          ))}
                         </tr>
                         <tr>
                           <td className="p-3 font-bold text-slate-800">Thao tác</td>
@@ -918,7 +808,18 @@ export function UpgradeModal({
           {/* ==================================================== */}
           {activeTab === 'payment' && (
             <div className="space-y-5">
-              {!paymentCompleted ? (
+              {!paymentCompleted && !qrUrl ? (
+                <div role="status" className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm text-slate-700">
+                  <p>{paymentError || (paymentPlanCode ? 'Đang chuẩn bị đơn hàng…' : 'Chọn một gói trả phí để xem thông tin chuyển khoản.')}</p>
+                  {paymentError && (
+                    <button type="button" onClick={() => {
+                      setPaymentError('');
+                      setQuoteAttempt(count => count + 1);
+                    }} className="mt-3 min-h-11 rounded-lg border border-slate-300 bg-white px-4 font-semibold focus-visible:ring-2 focus-visible:ring-indigo-600">Thử lại</button>
+                  )}
+                  <button type="button" onClick={() => switchTab('plans')} className="mt-3 ml-2 min-h-11 rounded-lg px-4 font-semibold text-slate-700 hover:bg-white focus-visible:ring-2 focus-visible:ring-indigo-600">Về danh sách gói</button>
+                </div>
+              ) : !paymentCompleted ? (
                 <>
                   {/* Banner Gói đã chọn */}
                   <div className="p-4 rounded-2xl bg-gradient-to-r from-purple-50 via-indigo-50 to-sky-50 dark:from-purple-950/40 dark:to-indigo-950/40 border border-purple-200/90 flex items-center justify-between">
@@ -927,16 +828,16 @@ export function UpgradeModal({
                         Gói Dịch Vụ Bạn Đã Chọn Mua:
                       </div>
                       <div className="text-base font-black text-slate-900 mt-0.5">
-                        {selectedPlan?.name || 'Gói Dịch Vụ'}
+                        {paymentOrder.plan_name}
                       </div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        Thời hạn: {selectedPlan?.duration_months >= 999 ? 'Trọn đời (Vĩnh viễn)' : `${selectedPlan?.duration_months || 12} tháng kể từ ngày kích hoạt`}
-                      </div>
+                      <p className="mt-1 text-xs text-slate-600">
+                        Thời hạn: {paymentOrder.duration_months >= 999 ? 'Trọn đời' : `${paymentOrder.duration_months} tháng`}
+                      </p>
                     </div>
 
                     <div className="text-right">
                       <div className="text-2xl font-black text-indigo-700">
-                        {formatCurrency(selectedPlan?.price || 0)}
+                        {formatCurrency(paymentOrder.amount)}
                       </div>
                       <button
                         type="button"
@@ -958,7 +859,7 @@ export function UpgradeModal({
                         </div>
                         <div>
                           <h4 className="font-bold text-sm text-slate-800 dark:text-white">
-                            Thông Tin Chuyển Khoản Ngân Hàng ({bankConfig.bank_code || 'ACB'})
+                            Thông tin chuyển khoản
                           </h4>
                           <p className="text-[11px] text-slate-500">
                             Quét mã VietQR để chuyển tiền nhanh 24/7 không cần gõ STK
@@ -976,17 +877,13 @@ export function UpgradeModal({
                       {/* Mã QR */}
                       <div className="md:col-span-4 flex flex-col items-center justify-center p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80">
                         <div className="p-2.5 bg-white rounded-2xl shadow-sm border border-slate-200/80">
-                          <img
-                            src={`https://img.vietqr.io/image/${bankConfig.bank_bin || '970416'}-${bankConfig.bank_account_number || '7909707'}-compact2.png?amount=${selectedPlan?.price || 0}&addInfo=${encodeURIComponent(transferSyntax)}&accountName=${encodeURIComponent(bankConfig.bank_account_holder || 'PHAM MINH HIEU')}`}
-                            onError={(e) => {
-                              e.currentTarget.onerror = null;
-                              e.currentTarget.src = '/payment-qr.png';
-                            }}
-                            alt={`Mã VietQR ${bankConfig.bank_code} ${bankConfig.bank_account_holder}`}
-                            className="w-44 h-44 aspect-square object-contain rounded-xl hover:scale-105 transition-transform duration-200 cursor-pointer"
-                            title="Nhấn để xem ảnh phóng to"
-                            onClick={() => window.open(`https://img.vietqr.io/image/${bankConfig.bank_bin || '970416'}-${bankConfig.bank_account_number || '7909707'}-compact2.png?amount=${selectedPlan?.price || 0}&addInfo=${encodeURIComponent(transferSyntax)}&accountName=${encodeURIComponent(bankConfig.bank_account_holder || 'PHAM MINH HIEU')}`, '_blank')}
-                          />
+                          {failedQrUrl === qrUrl ? (
+                            <p role="status" className="max-w-44 p-3 text-sm">Không tải được mã QR. Bạn có thể dùng thông tin chuyển khoản hiển thị bên cạnh.</p>
+                          ) : (
+                            <a href={qrUrl} target="_blank" rel="noreferrer" className="block rounded-xl focus-visible:ring-2 focus-visible:ring-indigo-600">
+                              <img src={qrUrl} onError={() => setFailedQrUrl(qrUrl)} alt="Mã VietQR của đơn hàng" className="size-44 object-contain" />
+                            </a>
+                          )}
                         </div>
                         <div className="mt-3 text-center">
                           <div className="text-xs font-bold text-slate-700 flex items-center justify-center gap-1">
@@ -1070,6 +967,7 @@ export function UpgradeModal({
 
                   {/* NÚT XÁC NHẬN ĐÃ CHUYỂN KHOẢN HOÀN TẤT */}
                   <div className="pt-2">
+                    {paymentError && <p role="alert" className="mb-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{paymentError}</p>}
                     <button
                       type="button"
                       onClick={handleConfirmPayment}
@@ -1086,7 +984,7 @@ export function UpgradeModal({
                       )}
                     </button>
                     <p className="text-center text-[11px] text-slate-400 mt-2">
-                      Nhấn vào nút sau khi chuyển tiền để hệ thống ghi nhận đơn hàng và kích hoạt tài khoản ngay.
+                      Sau khi chuyển tiền, gửi xác nhận để đơn hàng được đưa vào danh sách chờ đối soát.
                     </p>
                   </div>
                 </>
@@ -1104,10 +1002,10 @@ export function UpgradeModal({
                       Giao dịch được ghi nhận
                     </span>
                     <h3 className="text-2xl font-black text-slate-900 mt-2">
-                      Đã Ghi Nhận Thanh Toán Thành Công!
+                      {createdOrder?.payment_status === 'PENDING' ? 'Đã tiếp nhận yêu cầu đối soát' : 'Đơn hàng đã được đối soát'}
                     </h3>
                     <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                      Cảm ơn Quý doanh nghiệp! Đơn hàng của bạn đã được ghi nhận trên hệ thống đối soát tự động.
+                      {createdOrder?.payment_status === 'PENDING' ? 'Quản trị viên sẽ kiểm tra giao dịch trước khi cấp bản quyền.' : 'Quản trị viên đã xác nhận giao dịch.'}
                     </p>
                   </div>
 
@@ -1129,19 +1027,19 @@ export function UpgradeModal({
                       <span className="text-slate-500">Trạng thái:</span>
                       <span className="font-bold text-amber-600 flex items-center gap-1">
                         <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-                        Đang đối soát & cấp bản quyền (5-10 phút)
+                        {createdOrder?.payment_status === 'PENDING' ? 'Chờ đối soát' : 'Đã đối soát'}
                       </span>
                     </div>
                   </div>
 
                   {/* Quét mã Zalo Admin để duyệt nhanh (tránh bị chặn kết bạn qua SĐT) */}
-                  <div className="w-full max-w-md p-4 bg-gradient-to-br from-blue-50/70 via-indigo-50/50 to-white rounded-2xl border border-blue-200/80 shadow-xs flex flex-col sm:flex-row items-center gap-4 text-left">
+                  {supportContact?.zaloQrUrl && <div className="w-full max-w-md p-4 bg-gradient-to-br from-blue-50/70 via-indigo-50/50 to-white rounded-2xl border border-blue-200/80 shadow-xs flex flex-col sm:flex-row items-center gap-4 text-left">
                     <div className="p-2 bg-white rounded-xl shadow-xs border border-blue-100 shrink-0">
                       <img
-                        src="/zalo-qr.png"
+                        src={supportContact.zaloQrUrl}
                         alt="Mã QR Zalo Admin (Hp)"
                         className="w-28 h-28 aspect-square object-contain rounded-lg cursor-pointer hover:scale-105 transition-transform"
-                        onClick={() => window.open('/zalo-qr.png', '_blank')}
+                        onClick={() => window.open(supportContact.zaloQrUrl, '_blank', 'noopener')}
                         title="Bấm để xem ảnh QR Zalo phóng to"
                       />
                     </div>
@@ -1151,11 +1049,11 @@ export function UpgradeModal({
                         <h4 className="text-xs font-bold text-slate-800">Mã QR Zalo Quản Trị Viên (Hp)</h4>
                       </div>
                       <p className="text-[11px] text-slate-600 leading-relaxed">
-                        Mở App Zalo bấm nút <strong>Quét QR [⛶]</strong> để quét kết bạn và gửi hóa đơn đối soát, nhận mã kích hoạt trong 1 phút (an toàn, không lo bị chặn kết bạn).
+                        Mở Zalo, quét mã và gửi mã đơn hàng nếu cần hỗ trợ đối soát.
                       </p>
                       <div className="pt-1 flex items-center gap-3">
                         <a
-                          href="/zalo-qr.png"
+                          href={supportContact.zaloQrUrl}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-800 hover:underline"
@@ -1164,19 +1062,19 @@ export function UpgradeModal({
                         </a>
                       </div>
                     </div>
-                  </div>
+                  </div>}
 
                   {/* Nút hành động */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-md pt-2">
-                    <a
-                      href="https://zaloapp.com/qr/p/m51o2foo5wgf"
+                    {supportContact?.zaloUrl && <a
+                      href={supportContact.zaloUrl}
                       target="_blank"
                       rel="noreferrer"
                       className="py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-soft transition cursor-pointer"
                     >
                       <MessageCircle size={16} />
                       Báo Zalo Duyệt Ngay (1 Phút)
-                    </a>
+                    </a>}
 
                     <button
                       type="button"
@@ -1305,7 +1203,7 @@ export function UpgradeModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={closeUpgrade}
             className="text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
           >
             Đóng
@@ -1313,5 +1211,6 @@ export function UpgradeModal({
         </div>
       </div>
     </div>
+    </dialog>
   );
 }

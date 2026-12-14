@@ -133,8 +133,6 @@ export function ProfileModal({ isOpen, onClose, currentUser, onUserUpdated }) {
     }
   }, [currentUser, isOpen]);
 
-  if (!isOpen) return null;
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setMessage({ type: '', text: '' });

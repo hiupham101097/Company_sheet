@@ -5,7 +5,8 @@ import { allowsPublicDemo, publicDemoCompany } from './publicDemo.js';
 const publicEndpoints = new Set([
   'POST /api/auth/login', 'POST /api/auth/send-registration-otp',
   'POST /api/auth/public-demo',
-  'POST /api/auth/register-company', 'POST /api/auth/accept-invitation', 'GET /api/plans', 'GET /api/health'
+  'POST /api/auth/register-company', 'POST /api/auth/accept-invitation', 'GET /api/plans', 'GET /api/health',
+  'GET /api/support/contact'
 ]);
 
 const managementEndpoints = new Set([

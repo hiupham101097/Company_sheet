@@ -1,19 +1,35 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 
 export function Modal({ isOpen, onClose, title, children, maxWidth = 'max-w-xl' }) {
   const dialogRef = useRef(null);
   const titleId = useId();
-  useEffect(() => {
+  const [hasOpened, setHasOpened] = useState(false);
+
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
-    if (!isOpen || !dialog) return;
-    dialog.showModal();
-    return () => {
-      dialog.close();
-    };
+    if (!dialog) return;
+    if (isOpen) {
+      if (!dialog.open) dialog.showModal();
+      setHasOpened(true);
+      return;
+    }
+
+    if (dialog.open) dialog.close();
+    const transitions = dialog.getAnimations();
+    if (transitions.length === 0) {
+      setHasOpened(false);
+      return;
+    }
+
+    let reopened = false;
+    Promise.allSettled(transitions.map(transition => transition.finished)).then(() => {
+      if (!reopened) setHasOpened(false);
+    });
+    return () => { reopened = true; };
   }, [isOpen]);
 
-  if (!isOpen) return null;
+  if (!isOpen && !hasOpened) return null;
 
   return (
     <dialog
@@ -23,18 +39,18 @@ export function Modal({ isOpen, onClose, title, children, maxWidth = 'max-w-xl' 
         event.preventDefault();
         onClose();
       }}
-      className="fixed inset-0 m-0 h-full w-full max-h-none max-w-none overflow-y-auto bg-transparent p-0 backdrop:bg-transparent"
+      className="workspace-dialog fixed inset-0 m-0 h-full w-full max-h-none max-w-none overflow-y-auto bg-transparent p-0 backdrop:bg-transparent"
     >
     <div className="flex min-h-full items-center justify-center p-3 sm:p-4 md:p-6">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity"
+        className="fixed inset-0 bg-slate-900/40"
         onClick={onClose}
       />
 
       {/* Modal Card */}
       <div
-        className={`relative w-full ${maxWidth} bg-white rounded-2xl shadow-soft-xl border border-pastel-200 overflow-hidden z-10 transition-all transform animate-scale-in flex flex-col max-h-[92vh] my-auto`}
+        className={`workspace-dialog-panel relative w-full ${maxWidth} bg-white rounded-2xl shadow-soft-xl border border-pastel-200 overflow-hidden z-10 flex flex-col max-h-[92vh] my-auto`}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-pastel-100 bg-gradient-to-r from-pastel-50/90 to-white shrink-0">

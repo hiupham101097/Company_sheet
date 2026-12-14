@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   MessageSquare,
-  X,
   Send,
   Sparkles,
   RotateCcw,
@@ -30,9 +29,9 @@ export function AIAssistantWidget({
   }
 
   const [isOpen, setIsOpen] = useState(false);
-  const [showTooltip, setShowTooltip] = useState(true);
   const [inputMessage, setInputMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [chatError, setChatError] = useState('');
   const [messages, setMessages] = useState([
     {
       id: 'welcome',
@@ -48,28 +47,25 @@ export function AIAssistantWidget({
     }
   ]);
 
-  const messagesEndRef = useRef(null);
+  const messagesRef = useRef(null);
   const inputRef = useRef(null);
-
-  // Auto scroll to bottom
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
+  const launcherRef = useRef(null);
+  const wasOpen = useRef(false);
 
   useEffect(() => {
+    const messagesPanel = messagesRef.current;
     if (isOpen) {
-      scrollToBottom();
-      setTimeout(() => inputRef.current?.focus(), 200);
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      messagesPanel.scrollTo({
+        top: messagesPanel.scrollHeight,
+        behavior: wasOpen.current && !reduceMotion ? 'smooth' : 'auto'
+      });
+      if (!wasOpen.current) inputRef.current?.focus({ preventScroll: true });
+    } else if (wasOpen.current) {
+      launcherRef.current?.focus({ preventScroll: true });
     }
+    wasOpen.current = isOpen;
   }, [messages, isOpen]);
-
-  // Hide initial greeting tooltip after 10s if not clicked
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setShowTooltip(false);
-    }, 12000);
-    return () => clearTimeout(timer);
-  }, []);
 
   const handleSendMessage = async (textToSend) => {
     const query = (textToSend || inputMessage).trim();
@@ -84,109 +80,38 @@ export function AIAssistantWidget({
 
     setMessages((prev) => [...prev, userMsg]);
     setInputMessage('');
+    setChatError('');
     setIsTyping(true);
 
     try {
       const res = await api.aiChat({
         message: query,
-        activeTab,
-        userRole,
-        userName: currentUser?.name
+        activeTab
       });
 
-      if (res.success && res.data) {
-        let finalReply = res.data.reply;
-
-        // Nếu máy chủ Cloudflare bị Google hạn chế theo IP datacenter ("User location is not supported"),
-        // Trình duyệt tại máy người dùng (IP Việt Nam) sẽ tự động gọi trực tiếp Gemini API (CORS được hỗ trợ 100%)
-        if (res.data.needClientGemini && res.data.geminiApiKey) {
-          const candidateModels = [
-            'gemini-flash-latest',
-            'gemini-3.5-flash',
-            'gemini-3.8-flash',
-            'gemini-3.1-flash-lite'
-          ];
-          if (res.data.geminiModel && !candidateModels.includes(res.data.geminiModel)) {
-            candidateModels.unshift(res.data.geminiModel);
-          }
-
-          for (const modelName of candidateModels) {
-            try {
-              const clientGeminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${res.data.geminiApiKey}`;
-              const geminiRes = await fetch(clientGeminiUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  contents: [
-                    {
-                      role: 'user',
-                      parts: [
-                        { text: `${res.data.systemPrompt || ''}\n\n---\nNgười dùng hỏi: "${query}"` }
-                      ]
-                    }
-                  ],
-                  generationConfig: {
-                    temperature: 0.7,
-                    maxOutputTokens: 3072
-                  }
-                })
-              });
-
-              if (geminiRes.ok) {
-                const geminiJson = await geminiRes.json();
-                const candidate = geminiJson.candidates?.[0];
-                const parts = candidate?.content?.parts || [];
-                const textParts = parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text);
-                const fullText = textParts.length > 0 ? textParts.join('\n\n') : parts.map(p => p.text).filter(Boolean).join('\n\n');
-                if (fullText && fullText.trim()) {
-                  finalReply = fullText.trim();
-                  break; // Thành công, thoát vòng lặp fallback
-                }
-              } else {
-                console.warn(`Direct Gemini call with model ${modelName} returned status ${geminiRes.status}. Trying next fallback model...`);
-                if (geminiRes.status === 429 || geminiRes.status === 503) {
-                  await new Promise(resolve => setTimeout(resolve, 350));
-                }
-              }
-            } catch (geminiClientErr) {
-              console.warn(`Direct client Gemini fetch error on ${modelName}:`, geminiClientErr);
-            }
-          }
-        }
-
-        const botMsg = {
-          id: `bot_${Date.now()}`,
-          sender: 'bot',
-          text: finalReply,
-          suggestions: res.data.suggestions || [],
-          navigateTab: res.data.navigateTab || null,
-          time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
-        };
-        setMessages((prev) => [...prev, botMsg]);
-      } else {
-        throw new Error(res.message || 'Không có phản hồi');
+      const reply = res.data?.reply;
+      if (!res.success || typeof reply !== 'string' || !reply.trim()) {
+        throw new Error(res.message || 'API không trả lời.');
       }
-    } catch (err) {
-      // Client-side fallback smart responses
-      const botMsg = {
+
+      setMessages(prev => [...prev, {
         id: `bot_${Date.now()}`,
         sender: 'bot',
-        text: `💡 **Trợ lý OMNI-Bot:**\n\nBạn có thể nhấp trực tiếp vào các mục hướng dẫn nhanh bên dưới để tôi hỗ trợ bạn xử lý công việc nhé:`,
-        suggestions: [
-          'Quy định giờ chấm công',
-          'Cách xuất biên bản bàn giao A4',
-          'Quản lý tài sản thiết bị',
-          'Theo dõi doanh thu chi phí'
-        ],
+        text: reply,
+        suggestions: res.data.suggestions || [],
+        navigateTab: res.data.navigateTab || null,
         time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
-      };
-      setMessages((prev) => [...prev, botMsg]);
+      }]);
+    } catch {
+      setChatError('Chưa nhận được phản hồi từ trợ lý. Câu hỏi vẫn ở ô nhập để bạn thử lại.');
+      setInputMessage(current => current || query);
     } finally {
       setIsTyping(false);
     }
   };
 
   const handleClearChat = () => {
+    setChatError('');
     setMessages([
       {
         id: `reset_${Date.now()}`,
@@ -234,66 +159,36 @@ export function AIAssistantWidget({
     <>
       {/* ================= 1. FLOATING COLLAPSED WIDGET (DẤU NỔI GÓC PHẢI) ================= */}
       {!isOpen && (
-        <div className="fixed bottom-4 right-4 z-10 flex select-none items-end gap-3 sm:bottom-6 sm:right-6">
-          {/* Friendly Greeting Speech Bubble */}
-          {showTooltip && (
-            <div className="hidden sm:flex items-center gap-2 px-4 py-2.5 bg-white text-slate-800 rounded-2xl shadow-soft-lg border border-pastel-200/90 text-xs font-semibold animate-fade-in relative max-w-xs">
-              <span>Xin chào! Mình là OMNI-Bot, cần trợ giúp gì cứ hỏi mình nhé ✨</span>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowTooltip(false);
-                }}
-                className="text-slate-400 hover:text-slate-600 p-0.5"
-                title="Đóng lời chào"
-              >
-                <X size={13} />
-              </button>
-              {/* Tooltip triangle tail */}
-              <div className="absolute right-[-6px] bottom-4 w-3 h-3 bg-white border-r border-b border-pastel-200/90 rotate-[-45deg]" />
-            </div>
-          )}
-
-          {/* Floating Mascot Trigger Button */}
-          <button
-            onClick={() => {
-              setIsOpen(true);
-              setShowTooltip(false);
-            }}
-            className="group relative flex items-center justify-center focus:outline-none transition-transform duration-300 hover:scale-105 active:scale-95"
-            title="Mở Trợ lý AI OMNI-Bot"
-          >
-            {/* Glowing animated background aura */}
-            <div className="absolute inset-0 rounded-full bg-pastel-400/30 blur-md group-hover:bg-pastel-400/50 transition-all animate-pulse" />
-
-            {/* Mascot Image with floating animation */}
-            <div className="relative w-16 h-16 sm:w-20 sm:h-20 animate-float-mascot drop-shadow-xl flex items-center justify-center">
-              <img
-                src="/mascot.png"
-                alt="OMNI-Bot AI"
-                className="w-full h-full object-contain filter drop-shadow-md"
-              />
-            </div>
-
-            {/* Online Status Badge */}
-            <span className="absolute bottom-0 right-1 w-4 h-4 rounded-full bg-emerald-500 ring-2 ring-white flex items-center justify-center shadow-xs">
-              <span className="w-2 h-2 rounded-full bg-white animate-ping opacity-75" />
-            </span>
-
-            {/* Mini Label badge */}
-            <span className="absolute -bottom-2 bg-pastel-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-soft whitespace-nowrap">
-              Trợ lý AI
-            </span>
-          </button>
-        </div>
+        <button
+          ref={launcherRef}
+          type="button"
+          onClick={() => setIsOpen(true)}
+          aria-label="Mở Trợ lý AI OMNI-Bot"
+          aria-controls="workspace-chat-panel"
+          title="Mở Trợ lý AI OMNI-Bot"
+          className="fixed bottom-3 right-3 z-10 flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full border border-pastel-300 bg-white px-2 text-pastel-700 shadow-soft transition-colors hover:bg-pastel-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pastel-600 motion-reduce:transition-none sm:bottom-6 sm:right-6 sm:px-3"
+        >
+          <img src="/mascot.png" alt="" className="size-7 object-contain" />
+          <span className="hidden text-xs font-semibold sm:inline">Trợ lý AI</span>
+        </button>
       )}
 
       {/* ================= 2. POPUP CHAT BOX WITH MASCOT BESIDE (Ô POPUP CHAT) ================= */}
-      {isOpen && (
-        <div className="fixed bottom-4 right-4 z-40 flex items-end sm:bottom-6 sm:right-6 motion-safe:animate-scale-in">
+        <div
+          id="workspace-chat-panel"
+          data-open={isOpen}
+          inert={isOpen ? undefined : ''}
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              setIsOpen(false);
+            }
+          }}
+          className="workspace-popover workspace-chat fixed bottom-4 right-4 z-40 flex items-end sm:bottom-6 sm:right-6"
+        >
           
           {/* Mascot companion perched BESIDE the chat popup on the left (outside overflow-hidden) */}
-          <div className="hidden lg:flex flex-col items-center mr-3 mb-2 pointer-events-none drop-shadow-2xl z-10 animate-float-mascot shrink-0">
+          <div className="hidden lg:flex flex-col items-center mr-3 mb-2 pointer-events-none drop-shadow-2xl z-10 shrink-0">
             <div className="w-20 h-24 xl:w-24 xl:h-28">
               <img
                 src="/mascot.png"
@@ -323,8 +218,7 @@ export function AIAssistantWidget({
                     </span>
                   </div>
                   <p className="text-[11px] text-pastel-700 font-semibold flex items-center gap-1 mt-0.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    <span>Trực tuyến • Sẵn sàng hỗ trợ</span>
+                    <span>Trợ lý vận hành</span>
                   </p>
                 </div>
               </div>
@@ -349,7 +243,7 @@ export function AIAssistantWidget({
           </div>
 
           {/* Chat Messages Stream */}
-          <div className="flex-1 p-4 overflow-y-auto space-y-4 bg-slate-50/50">
+          <div ref={messagesRef} className="flex-1 p-4 overflow-y-auto space-y-4 bg-slate-50/50">
             {messages.map((msg) => (
               <div
                 key={msg.id}
@@ -413,18 +307,18 @@ export function AIAssistantWidget({
             ))}
 
             {/* Typing indicator */}
+            {chatError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{chatError}</p>}
             {isTyping && (
               <div className="flex items-center gap-2 text-slate-400 text-xs pl-9">
                 <div className="flex items-center gap-1 bg-white px-3 py-2 rounded-2xl border border-pastel-200/70 shadow-2xs">
-                  <span className="w-1.5 h-1.5 rounded-full bg-pastel-400 animate-bounce" style={{ animationDelay: '0ms' }} />
-                  <span className="w-1.5 h-1.5 rounded-full bg-pastel-400 animate-bounce" style={{ animationDelay: '150ms' }} />
-                  <span className="w-1.5 h-1.5 rounded-full bg-pastel-400 animate-bounce" style={{ animationDelay: '300ms' }} />
+                  <span className="w-1.5 h-1.5 rounded-full bg-pastel-400 motion-safe:animate-bounce" style={{ animationDelay: '0ms' }} />
+                  <span className="w-1.5 h-1.5 rounded-full bg-pastel-400 motion-safe:animate-bounce" style={{ animationDelay: '150ms' }} />
+                  <span className="w-1.5 h-1.5 rounded-full bg-pastel-400 motion-safe:animate-bounce" style={{ animationDelay: '300ms' }} />
                   <span className="text-[11px] text-slate-500 font-medium ml-1">OMNI-Bot đang suy nghĩ...</span>
                 </div>
               </div>
             )}
 
-            <div ref={messagesEndRef} />
           </div>
 
           {/* Quick Common Questions Bar */}
@@ -491,7 +385,6 @@ export function AIAssistantWidget({
           </div>
         </div>
       </div>
-    )}
   </>
 );
 }

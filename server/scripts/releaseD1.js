@@ -30,13 +30,14 @@ const required = {
   assets: ['company_id'], finance: ['company_id'], contracts: ['company_id', 'terms', 'appendices'],
   handover_protocols: ['company_id'], attendance: ['company_id'], categories: ['company_id'],
   tasks: ['company_id', 'urgency'], ai_contract_templates: ['company_id'],
-  license_orders: ['company_id', 'payment_status'], license_keys: ['company_id', 'status', 'activated_at']
+  license_orders: ['company_id', 'payment_status', 'duration_months'], license_keys: ['company_id', 'status', 'activated_at']
 };
 const repairableColumns = {
   'tasks.urgency': 'ALTER TABLE tasks ADD COLUMN urgency TEXT',
   'contracts.terms': 'ALTER TABLE contracts ADD COLUMN terms TEXT',
   'contracts.appendices': 'ALTER TABLE contracts ADD COLUMN appendices TEXT',
-  'license_keys.activated_at': 'ALTER TABLE license_keys ADD COLUMN activated_at DATETIME'
+  'license_keys.activated_at': 'ALTER TABLE license_keys ADD COLUMN activated_at DATETIME',
+  'license_orders.duration_months': 'ALTER TABLE license_orders ADD COLUMN duration_months INTEGER'
 };
 function missingColumns() {
   const columns = query(Object.keys(required).map((table) => `SELECT name FROM pragma_table_info('${table}')`).join('; '));

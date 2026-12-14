@@ -190,55 +190,6 @@ export function ContractManager({
     reader.readAsText(file);
   };
 
-  // Helper thực thi Gemini trực tiếp từ trình duyệt người dùng (IP Việt Nam) với chuỗi fallback đa model
-  const callDirectGemini = async (prompt, apiKey, model = 'gemini-flash-latest', temp = 0.2) => {
-    const candidateModels = [
-      'gemini-flash-latest',
-      'gemini-3.5-flash',
-      'gemini-3.8-flash',
-      'gemini-3.1-flash-lite'
-    ];
-    if (model && !candidateModels.includes(model)) {
-      candidateModels.unshift(model);
-    }
-
-    let lastErr = null;
-
-    for (const m of candidateModels) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${apiKey}`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: temp,
-              maxOutputTokens: 3072
-            }
-          })
-        });
-
-        if (res.ok) {
-          const json = await res.json();
-          const parts = json?.candidates?.[0]?.content?.parts || [];
-          const textParts = parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text);
-          const raw = textParts.join('\n\n') || parts.map(p => p.text).filter(Boolean).join('\n\n');
-          const clean = raw.replace(/```json/g, '').replace(/```/g, '').trim();
-          return JSON.parse(clean);
-        } else {
-          lastErr = new Error(`Gemini API error on ${m}: ${res.status}`);
-          if (res.status === 429 || res.status === 503) {
-            await new Promise(r => setTimeout(r, 350));
-          }
-        }
-      } catch (err) {
-        lastErr = err;
-      }
-    }
-    throw lastErr || new Error('Không thể kết nối đến máy chủ Google Gemini');
-  };
-
   // 1. Cho AI phân tích và học mẫu hợp đồng
   const handleLearnContract = async (e) => {
     if (e) e.preventDefault();
@@ -252,31 +203,8 @@ export function ContractManager({
       setLearnedSuccessInfo(null);
       const res = await api.learnAiContract(learnForm);
 
-      let resultTemplate = res.data;
-
-      // Nếu Cloudflare Worker bị giới hạn IP, Frontend gọi thẳng Gemini
-      if (res.data?.needClientGemini && res.data?.geminiApiKey) {
-        const clientParsed = await callDirectGemini(
-          res.data.prompt,
-          res.data.geminiApiKey,
-          res.data.geminiModel,
-          0.2
-        );
-
-        // Lưu mẫu đã học vào hệ thống
-        const saveRes = await api.saveAiContractTemplate({
-          title: clientParsed.title || learnForm.titleHint || 'Mẫu Hợp Đồng Đã Học',
-          type: clientParsed.type || learnForm.typeHint || 'CONTRACT',
-          category_name: clientParsed.category_name || learnForm.categoryHint || 'Hợp Đồng Doanh Nghiệp',
-          summary: clientParsed.summary || '',
-          structure_schema: clientParsed.structure_schema || {},
-          sample_content: clientParsed.sample_content || learnForm.rawContent
-        });
-
-        resultTemplate = { id: saveRes.data?.id, ...clientParsed };
-      }
-
-      setLearnedSuccessInfo(resultTemplate);
+      if (!res.success || !res.data?.id) throw new Error(res.message);
+      setLearnedSuccessInfo(res.data);
       await loadAiTemplates();
     } catch (err) {
       console.error('Lỗi khi học mẫu hợp đồng:', err);
@@ -298,17 +226,8 @@ export function ContractManager({
       setIsDrafting(true);
       const res = await api.generateAiContract(draftForm);
 
-      let generated = res.data;
-
-      // Client Gemini execution fallback
-      if (res.data?.needClientGemini && res.data?.geminiApiKey) {
-        generated = await callDirectGemini(
-          res.data.prompt,
-          res.data.geminiApiKey,
-          res.data.geminiModel,
-          0.4
-        );
-      }
+      const generated = res.data;
+      if (!res.success || !generated) throw new Error(res.message);
 
       // Tự động điền dữ liệu AI tạo ra vào form Hợp đồng chuẩn
       setContractForm({

@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS license_orders (
   company_name TEXT NOT NULL,
   plan_code TEXT NOT NULL,
   plan_name TEXT,
+  duration_months INTEGER,
   amount REAL NOT NULL DEFAULT 0,
   payment_status TEXT NOT NULL DEFAULT 'PENDING',
   order_date DATE NOT NULL,

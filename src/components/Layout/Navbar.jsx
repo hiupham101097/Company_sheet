@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { getTodayFinanceDate } from '../../utils/financeHelper';
 import { createPortal } from 'react-dom';
 import {
   Bell,
-  Search,
   CheckCircle2,
   Clock,
   LogOut,
@@ -37,11 +37,18 @@ import {
 
 export function Navbar({
   urgentReminders = [],
+  remindersStatus,
+  remindersReady,
   onCheckInSuccess,
+  onRefreshReminders,
   currentUser,
-  attendanceList = [],
+  todayAttendance,
+  attendanceStatus,
+  onRetryAttendance,
   onLogout,
   onToggleSidebar,
+  isSidebarOpen,
+  sidebarTriggerRef,
   onNavigate,
   licenseInfo,
   onOpenUpgrade,
@@ -58,6 +65,14 @@ export function Navbar({
 
   const settingsRef = useRef(null);
   const notificationRef = useRef(null);
+
+  const handlePopoverEscape = (event) => {
+    if (event.key !== 'Escape' || (!showSettingsMenu && !showNotifications)) return;
+    const activePopover = showSettingsMenu ? settingsRef : notificationRef;
+    setShowSettingsMenu(false);
+    setShowNotifications(false);
+    activePopover.current?.querySelector('button')?.focus({ preventScroll: true });
+  };
 
   // Tự động kiểm tra và đẩy việc khẩn cấp / quá hạn ra khay máy tính nếu được cho phép
   useEffect(() => {
@@ -93,7 +108,7 @@ export function Navbar({
     try {
       setIsRefreshingReminders(true);
       await api.refreshReminders();
-      if (onCheckInSuccess) onCheckInSuccess();
+      await onRefreshReminders?.();
     } catch (err) {
       console.error('Lỗi làm mới nhắc hạn:', err);
     } finally {
@@ -101,13 +116,19 @@ export function Navbar({
     }
   };
 
-  const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
-  const currentUserId = currentUser?.id || 'usr_1';
-  const myTodayRecord = attendanceList?.find(
-    (att) => att.user_id === currentUserId && att.date === todayStr
-  );
+  const todayStr = getTodayFinanceDate();
+  const attendanceReady = todayAttendance?.date === todayStr && attendanceStatus === 'ready';
+  const currentUserId = currentUser?.id;
+  const myTodayRecord = attendanceReady ? todayAttendance.record : null;
   const isCheckedIn = !!myTodayRecord?.check_in;
   const isCheckedOut = !!myTodayRecord?.check_out;
+
+  useEffect(() => {
+    if (!attendanceReady) return;
+    const nextDay = Date.parse(`${todayStr}T00:00:00+07:00`) + 86_400_000;
+    const timer = window.setTimeout(() => onRetryAttendance?.(), Math.max(0, nextDay - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [attendanceReady, todayStr, onRetryAttendance]);
 
   const handleQuickCheck = async (action) => {
     if (action === 'CHECK_IN') {
@@ -132,15 +153,15 @@ export function Navbar({
       }
     }
 
-    const targetUserId = currentUser?.id || 'usr_1';
+    if (!currentUserId || !attendanceReady) return;
     try {
       setIsChecking(true);
       const res = await api.checkAttendance({
-        user_id: targetUserId,
+        user_id: currentUserId,
         action
       });
       alert(res.message);
-      if (onCheckInSuccess) onCheckInSuccess();
+      await onCheckInSuccess?.();
     } catch (err) {
       alert(err.message || 'Lỗi chấm công');
     } finally {
@@ -149,18 +170,21 @@ export function Navbar({
   };
 
   return (
-    <header className={`sticky top-0 flex h-16 min-w-0 items-center justify-between gap-1.5 border-b border-pastel-200 bg-white px-2 sm:gap-3 sm:px-4 xl:px-6 ${showNotifications || showSettingsMenu ? 'z-[45]' : 'z-20'}`}>
+    <header onKeyDown={handlePopoverEscape} className={`sticky top-0 flex h-16 min-w-0 items-center justify-between gap-1.5 border-b border-pastel-200 bg-white px-2 sm:gap-3 sm:px-4 xl:px-6 ${showNotifications || showSettingsMenu ? 'z-[45]' : 'z-20'}`}>
       {/* Left: Mobile Menu Toggle & Brand */}
       <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 pr-2">
         <button
+          ref={sidebarTriggerRef}
           type="button"
           aria-label="Mở menu điều hướng"
+          aria-expanded={isSidebarOpen}
+          aria-controls="workspace-sidebar"
           onClick={() => {
             setShowNotifications(false);
             setShowSettingsMenu(false);
             onToggleSidebar();
           }}
-          className="grid size-10 shrink-0 place-items-center rounded-lg text-slate-700 hover:bg-pastel-50 focus-visible:ring-2 focus-visible:ring-pastel-600 lg:hidden"
+          className="grid size-11 shrink-0 place-items-center rounded-lg text-slate-700 hover:bg-pastel-50 focus-visible:ring-2 focus-visible:ring-pastel-600 lg:hidden"
           title="Mở menu"
         >
           <Menu size={20} />
@@ -184,22 +208,19 @@ export function Navbar({
           );
         })()}
 
-        {/* Search Input - Hidden on mobile, visible on tablet/desktop */}
-        <div className="relative hidden min-w-0 w-full max-w-md md:block">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
-          <input
-            type="text"
-            aria-label="Tìm tài sản, hợp đồng, nhân sự"
-            placeholder="Tìm tài sản, hợp đồng, nhân sự..."
-            className="w-full pl-9 pr-4 py-2 text-xs bg-pastel-50/70 border border-pastel-200/90 rounded-xl focus:outline-none focus:ring-2 focus:ring-pastel-400 focus:bg-white transition-all text-slate-700 placeholder-slate-400 font-medium"
-          />
-        </div>
       </div>
 
       {/* Right Action buttons */}
       <div className="flex shrink-0 items-center gap-1 sm:gap-2">
         {/* Quick Check-in/Check-out Buttons with Strict Daily State (Only for Tenant Staff/Admin, not Super Admin) */}
-        {currentUser?.role !== 'SUPER_ADMIN' && (
+        {currentUser?.role !== 'SUPER_ADMIN' && !attendanceReady && (
+          attendanceStatus === 'error' || (attendanceStatus === 'ready' && todayAttendance?.date !== todayStr) ? (
+            <button type="button" onClick={onRetryAttendance} aria-label="Tải lại ca hôm nay" title="Tải lại ca hôm nay" className="grid size-9 place-items-center rounded-lg text-pastel-700 hover:bg-pastel-50 focus-visible:ring-2 focus-visible:ring-pastel-600">
+              <RotateCw size={16} aria-hidden="true" />
+            </button>
+          ) : null
+        )}
+        {currentUser?.role !== 'SUPER_ADMIN' && attendanceReady && (
           isCheckedOut ? (
             <div
               title={`Bạn đã hoàn thành ca làm việc hôm nay lúc ${myTodayRecord.check_out} (Tổng giờ: ${myTodayRecord.total_hours || 0}h). Hẹn gặp lại ngày mai!`}
@@ -252,12 +273,12 @@ export function Navbar({
             <Crown size={14} className="text-purple-600 shrink-0" />
             <span className="text-[11px] font-bold">Quản Trị Nền Tảng</span>
           </div>
-        ) : licenseInfo?.isTrial || licenseInfo?.plan_code === 'TRIAL_2M' ? (
+        ) : !licenseInfo ? null : licenseInfo.isTrial || licenseInfo.plan_code === 'TRIAL_2M' ? (
           <button
             type="button"
             onClick={onOpenUpgrade}
             className="navbar-license flex min-h-8 items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50 hover:from-amber-100 hover:to-orange-100 text-amber-900 border border-amber-300 text-xs font-bold shadow-xs transition select-none cursor-pointer"
-            title={`Bạn đang dùng bản dùng thử miễn phí 60 ngày (Chưa Mua Gói). Hạn dùng đến: ${licenseInfo?.expire_date || '60 ngày'}. Bấm để xem thông tin hoặc mua bản quyền.`}
+            title={licenseInfo.expire_date ? `Hạn dùng thử: ${licenseInfo.expire_date}` : 'Xem thông tin dùng thử'}
           >
             <Zap size={13} className="text-amber-500 fill-amber-500 shrink-0" />
             <span className="text-[11px] font-bold">Dùng Thử 0đ</span>
@@ -323,6 +344,8 @@ export function Navbar({
         <div className="relative" ref={settingsRef}>
           <button
             type="button"
+            aria-expanded={showSettingsMenu}
+            aria-controls="workspace-settings-popover"
             onClick={() => {
               setShowSettingsMenu(!showSettingsMenu);
               setShowNotifications(false);
@@ -334,12 +357,11 @@ export function Navbar({
             }`}
             title="Cài đặt hệ thống & tuỳ chọn nhanh"
           >
-            <Settings size={18} className={showSettingsMenu ? 'rotate-45 transition-transform duration-200' : 'transition-transform duration-200'} />
+            <Settings size={18} />
           </button>
 
           {/* Quick Settings Dropdown Menu */}
-          {showSettingsMenu && (
-            <div className="fixed inset-x-2 top-16 z-50 mt-2 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl border border-pastel-200 bg-white py-2 shadow-soft-lg md:absolute md:inset-x-auto md:right-0 md:top-auto md:w-80">
+            <div id="workspace-settings-popover" data-open={showSettingsMenu} inert={showSettingsMenu ? undefined : ''} className="workspace-popover fixed inset-x-2 top-16 z-50 mt-2 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl border border-pastel-200 bg-white py-2 shadow-soft-lg md:absolute md:inset-x-auto md:right-0 md:top-auto md:w-80">
               <div className="px-4 py-2.5 border-b border-slate-100 bg-pastel-50/50">
                 <span className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                   <Settings size={13} className="text-pastel-600" />
@@ -413,7 +435,7 @@ export function Navbar({
                       Bản Quyền & Gói Cước
                     </div>
                     <div className="text-[10px] text-slate-500 font-medium">
-                      {licenseInfo?.isTrial 
+                      {!licenseInfo ? 'Chưa có dữ liệu bản quyền' : licenseInfo.isTrial
                         ? `Gói Dùng Thử 2 Tháng${licenseInfo?.days_remaining !== null && licenseInfo?.days_remaining !== undefined ? ` (Còn ${licenseInfo.days_remaining} ngày)` : ''}`
                         : licenseInfo?.plan_code === 'ANNUAL_1Y'
                         ? `Gói Tiêu Chuẩn 1 Năm${licenseInfo?.days_remaining !== null && licenseInfo?.days_remaining !== undefined ? ` (Còn ${licenseInfo.days_remaining} ngày)` : ''}`
@@ -462,13 +484,14 @@ export function Navbar({
                 </div>
               </div>
             </div>
-          )}
         </div>
 
         {/* Notification Bell */}
         <div className="relative" ref={notificationRef}>
           <button
             type="button"
+            aria-expanded={showNotifications}
+            aria-controls="workspace-notifications-popover"
             onClick={() => {
               setShowNotifications(!showNotifications);
               setShowSettingsMenu(false);
@@ -482,22 +505,21 @@ export function Navbar({
           >
             <Bell size={18} />
             {urgentReminders.length > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full ring-2 ring-white animate-pulse" />
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full ring-2 ring-white" />
             )}
           </button>
 
           {/* Notifications Dropdown */}
-          {showNotifications && (
-            <div className="fixed inset-x-2 top-16 z-50 mt-2 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl border border-pastel-200 bg-white py-2 shadow-soft-lg md:absolute md:inset-x-auto md:right-0 md:top-auto md:w-96">
+            <div id="workspace-notifications-popover" data-open={showNotifications} inert={showNotifications ? undefined : ''} className="workspace-popover fixed inset-x-2 top-16 z-50 mt-2 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl border border-pastel-200 bg-white py-2 shadow-soft-lg md:absolute md:inset-x-auto md:right-0 md:top-auto md:w-96">
               <div className="px-4 py-2.5 border-b border-slate-100 bg-pastel-50/50">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-800 uppercase tracking-wider whitespace-nowrap">
                     Thông Báo & Nhắc Hạn
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[11px] font-semibold text-pastel-700 bg-pastel-100 px-2.5 py-0.5 rounded-full whitespace-nowrap">
+                    {remindersReady && <span className="text-[11px] font-semibold text-pastel-700 bg-pastel-100 px-2.5 py-0.5 rounded-full whitespace-nowrap">
                       {urgentReminders.length} việc
-                    </span>
+                    </span>}
                     <button
                       onClick={handleRefreshReminders}
                       disabled={isRefreshingReminders}
@@ -515,7 +537,11 @@ export function Navbar({
               </div>
 
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-50">
-                {urgentReminders.length === 0 ? (
+                {!remindersReady ? (
+                  <p role="status" className="p-4 text-sm text-slate-600">
+                    {remindersStatus === 'error' || remindersStatus === 'denied' ? 'Không tải được nhắc hạn.' : 'Đang tải nhắc hạn…'}
+                  </p>
+                ) : urgentReminders.length === 0 ? (
                   <div className="p-4 text-center text-xs text-slate-400">
                     Không có thông báo khẩn cấp nào
                   </div>
@@ -576,7 +602,6 @@ export function Navbar({
                 </div>
               )}
             </div>
-          )}
         </div>
 
         {/* Modal Chi Tiết Thông Báo Khi Người Dùng Nhấp Vào (Render qua Portal vào document.body) */}

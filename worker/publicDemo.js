@@ -10,7 +10,7 @@ const demoReads = new Set([
   '/api/auth/session', '/api/reports/dashboard-summary',
   '/api/finance/monthly-summary', '/api/assets', '/api/finance', '/api/tasks',
   '/api/contracts', '/api/contracts/handover/list', '/api/attendance',
-  '/api/attendance/summary', '/api/users', '/api/license/status',
+  '/api/attendance/summary', '/api/attendance/today', '/api/users', '/api/license/status',
   '/api/settings', '/api/categories', '/api/reminders/status',
 ]);
 

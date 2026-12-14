@@ -1,4 +1,19 @@
-import * as XLSX from 'xlsx';
+async function loadExcel() {
+  try {
+    return await import('xlsx');
+  } catch {
+    alert('Không tải được công cụ xuất Excel. Vui lòng thử lại.');
+    return null;
+  }
+}
+
+function saveWorkbook(XLSX, workbook, name) {
+  try {
+    XLSX.writeFile(workbook, `${name}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  } catch {
+    alert('Không lưu được file Excel. Vui lòng thử lại.');
+  }
+}
 
 /**
  * Xuất dữ liệu JSON ra file Excel (.xlsx) với định dạng bảng chuẩn
@@ -6,21 +21,20 @@ import * as XLSX from 'xlsx';
  * @param {string} fileName Tên file xuất (không cần .xlsx)
  * @param {string} sheetName Tên sheet
  */
-export function exportToExcel(data, fileName = 'Bao_Cao', sheetName = 'Du_Lieu') {
+export async function exportToExcel(data, fileName = 'Bao_Cao', sheetName = 'Du_Lieu') {
   if (!data || !data.length) {
     alert('Không có dữ liệu để xuất file Excel!');
     return;
   }
+  const XLSX = await loadExcel();
+  if (!XLSX) return;
 
   // Tạo worksheet từ mảng JSON
   const worksheet = XLSX.utils.json_to_sheet(data);
 
   // Tự động căn chỉnh độ rộng cột
   const columnWidths = Object.keys(data[0]).map((key) => {
-    const maxLen = Math.max(
-      key.length,
-      ...data.map((item) => (item[key] ? String(item[key]).length : 0))
-    );
+    const maxLen = data.reduce((width, item) => Math.max(width, String(item[key] ?? '').length), key.length);
     return { wch: Math.min(Math.max(maxLen + 4, 12), 45) };
   });
   worksheet['!cols'] = columnWidths;
@@ -30,8 +44,7 @@ export function exportToExcel(data, fileName = 'Bao_Cao', sheetName = 'Du_Lieu')
   XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
 
   // Lưu file với đuôi .xlsx
-  const finalName = `${fileName}_${new Date().toISOString().slice(0, 10)}.xlsx`;
-  XLSX.writeFile(workbook, finalName);
+  saveWorkbook(XLSX, workbook, fileName);
 }
 
 /**
@@ -39,11 +52,13 @@ export function exportToExcel(data, fileName = 'Bao_Cao', sheetName = 'Du_Lieu')
  * @param {Array<{name: string, data: Array<Object>}>} sheets Danh sách các sheet và dữ liệu
  * @param {string} fileName Tên file xuất
  */
-export function exportMultiSheetExcel(sheets, fileName = 'Bao_Cao_Tong_Hop') {
+export async function exportMultiSheetExcel(sheets, fileName = 'Bao_Cao_Tong_Hop') {
   if (!sheets || !sheets.length) {
     alert('Không có dữ liệu để xuất file Excel!');
     return;
   }
+  const XLSX = await loadExcel();
+  if (!XLSX) return;
 
   const workbook = XLSX.utils.book_new();
   let hasValidSheet = false;
@@ -56,10 +71,7 @@ export function exportMultiSheetExcel(sheets, fileName = 'Bao_Cao_Tong_Hop') {
 
     // Căn chỉnh độ rộng cột tự động
     const columnWidths = Object.keys(sh.data[0]).map((key) => {
-      const maxLen = Math.max(
-        key.length,
-        ...sh.data.map((item) => (item[key] ? String(item[key]).length : 0))
-      );
+      const maxLen = sh.data.reduce((width, item) => Math.max(width, String(item[key] ?? '').length), key.length);
       return { wch: Math.min(Math.max(maxLen + 3, 10), 45) };
     });
     worksheet['!cols'] = columnWidths;
@@ -74,6 +86,5 @@ export function exportMultiSheetExcel(sheets, fileName = 'Bao_Cao_Tong_Hop') {
     return;
   }
 
-  const finalName = `${fileName}_${new Date().toISOString().slice(0, 10)}.xlsx`;
-  XLSX.writeFile(workbook, finalName);
+  saveWorkbook(XLSX, workbook, fileName);
 }

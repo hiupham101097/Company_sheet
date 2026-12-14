@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { lazy, Suspense } from 'react';
 import {
   Laptop,
   TrendingUp,
@@ -9,15 +9,6 @@ import {
   CheckCircle,
   FileSpreadsheet
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid
-} from 'recharts';
 import { Badge } from '../Common/Badge';
 import { exportToExcel } from '../../utils/exportExcel';
 import { formatDateVN } from '../../utils/formatters';
@@ -25,63 +16,39 @@ import {
   FINANCE_TIMEZONE,
   getAvailableFinanceYears,
   getCurrentFinanceYear,
-  getCurrentFinanceMonth,
-  buildMonthlyFinanceData,
-  countFinanceTransactionsForYear,
-  summarizeFinanceForYear
+  getCurrentFinanceMonth
 } from '../../utils/financeHelper';
 
-export function Dashboard({ summaryData, monthlyData, financeList = [], onNavigate }) {
-  const [selectedYear, setSelectedYear] = useState(getCurrentFinanceYear);
-  const stats = summaryData?.stats || {};
+const DashboardChart = lazy(() => import('./DashboardChart'));
+
+export function Dashboard({
+  summaryData, selectedYear, onYearChange, availableYears: apiYears,
+  financeOverview, financeStatus = 'loading', onRetryFinance, onNavigate
+}) {
+  const stats = summaryData.stats;
   const canReadAssets = stats.canReadAssets !== false;
   const canReadContracts = stats.canReadContracts !== false;
   const canReadFinance = stats.canReadFinance !== false;
-  const reminders = summaryData?.urgentReminders || [];
-
-  const availableYears = useMemo(
-    () => getAvailableFinanceYears(financeList, monthlyData?.year),
-    [financeList, monthlyData?.year]
-  );
-
-  const chartData = useMemo(() => {
-    if (financeList.length > 0) {
-      return buildMonthlyFinanceData(financeList, selectedYear);
-    }
-    if (monthlyData?.year === selectedYear && Array.isArray(monthlyData?.monthlyData)) {
-      return monthlyData.monthlyData;
-    }
-    return buildMonthlyFinanceData([], selectedYear);
-  }, [financeList, monthlyData, selectedYear]);
-
-  const yearTxCount = useMemo(
-    () => countFinanceTransactionsForYear(financeList, selectedYear),
-    [financeList, selectedYear]
-  );
-
-  const selectedYearSummary = useMemo(
-    () => summarizeFinanceForYear(financeList, selectedYear),
-    [financeList, selectedYear]
-  );
-
+  const financeReady = Boolean(financeOverview);
+  const staleFinance = financeReady && financeStatus === 'error';
+  const reminders = summaryData.urgentReminders;
+  const availableYears = apiYears || getAvailableFinanceYears([], selectedYear);
+  const chartData = financeOverview?.monthlyData || [];
+  const yearTxCount = financeOverview?.transactionCount;
   const currentYear = getCurrentFinanceYear();
-  const hasFinanceList = financeList.length > 0;
-  const fallbackYearMatches = (stats.financeYear || monthlyData?.year) === selectedYear;
-  const selectedRevenue = hasFinanceList
-    ? selectedYearSummary.totalRevenue
-    : (fallbackYearMatches ? Number(stats.totalRevenue) || 0 : 0);
-  const selectedExpense = hasFinanceList
-    ? selectedYearSummary.totalExpense
-    : (fallbackYearMatches ? Number(stats.totalExpense) || 0 : 0);
-  const selectedNetProfit = selectedRevenue - selectedExpense;
+  const summaryMatchesYear = stats.financeYear === selectedYear;
+  const selectedRevenue = financeOverview?.totalRevenue ?? (summaryMatchesYear ? stats.totalRevenue : undefined);
+  const selectedExpense = financeOverview?.totalExpense ?? (summaryMatchesYear ? stats.totalExpense : undefined);
+  const selectedNetProfit = selectedRevenue === undefined || selectedExpense === undefined
+    ? undefined : selectedRevenue - selectedExpense;
 
   const formatVND = (num) => {
-    return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(num || 0);
+    return num === undefined ? '—' : new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(num);
   };
 
   const handleExportQuickReport = () => {
     const reportData = [
-      ...(canReadFinance ? [
+      ...(canReadFinance && selectedRevenue !== undefined ? [
         { 'Chỉ số': 'Năm thống kê tài chính', 'Giá trị': selectedYear },
       ] : []),
       ...(canReadAssets ? [
@@ -89,7 +56,7 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
         { 'Chỉ số': 'Tài sản đang cấp phát sử dụng', 'Giá trị': stats.inUseAssets || 0 },
         { 'Chỉ số': 'Tổng giá trị tài sản', 'Giá trị': formatVND(stats.totalAssetValue) },
       ] : []),
-      ...(canReadFinance ? [
+      ...(canReadFinance && selectedRevenue !== undefined ? [
         { 'Chỉ số': `Doanh thu (${selectedYear})`, 'Giá trị': formatVND(selectedRevenue) },
         { 'Chỉ số': `Chi phí vận hành (${selectedYear})`, 'Giá trị': formatVND(selectedExpense) },
         { 'Chỉ số': `Lợi nhuận ròng (${selectedYear})`, 'Giá trị': formatVND(selectedNetProfit) },
@@ -137,10 +104,7 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
     const curr = currentIdx >= 0 ? Number(chartData[currentIdx]?.revenue) || 0 : 0;
     let prev = currentIdx > 0 ? Number(chartData[currentIdx - 1]?.revenue) || 0 : 0;
 
-    if (currentMonthNum === 1 && hasFinanceList) {
-      const prevYearList = buildMonthlyFinanceData(financeList, currentYear - 1);
-      prev = Number(prevYearList[11]?.revenue) || 0;
-    }
+    if (currentMonthNum === 1) prev = financeOverview?.previousDecemberRevenue || 0;
 
     if (curr === 0) {
       return { type: 'month_empty', label: `Tháng ${currentMonthNum}/${currentYear} chưa phát sinh` };
@@ -166,35 +130,34 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
   const revenueGrowth = getRevenueGrowth();
 
   return (
-    <div className="overview-layout space-y-5 sm:space-y-6">
-      <section className="flex flex-wrap items-end justify-between gap-3 border-b border-pastel-200 pb-4">
+    <div className="overview-layout grid gap-5 sm:gap-7 xl:gap-8">
+      <section className="overview-heading overview-banner flex flex-wrap items-end justify-between gap-x-6 gap-y-4 rounded-2xl px-5 py-6 sm:px-7 sm:py-7">
         <div className="min-w-0">
-          <p className="text-sm capitalize text-slate-600">{todayStr}</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Tổng quan</h1>
+          <p className="text-sm capitalize text-pastel-200">{todayStr}</p>
+          <h1 className="mt-1 text-3xl font-bold tracking-tight text-white sm:text-4xl">Tổng quan</h1>
         </div>
         <button type="button" onClick={handleExportQuickReport}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-pastel-300 bg-white px-3 text-sm font-semibold text-pastel-700 hover:bg-pastel-50 focus-visible:ring-2 focus-visible:ring-pastel-600">
+          disabled={canReadFinance && selectedRevenue === undefined}
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 text-sm font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60 motion-reduce:transition-none">
           <FileSpreadsheet size={16} aria-hidden="true" />
           Xuất báo cáo Excel
         </button>
       </section>
 
-      <div className="overview-metrics grid gap-3 sm:gap-4">
+      <div className="overview-metrics grid gap-3 sm:gap-4 xl:gap-5">
         {/* Card 1: Tài sản */}
         {canReadAssets && (
-          <article className="relative min-w-0 rounded-xl border border-pastel-200 bg-white p-4 text-left sm:p-5">
+          <article className="overview-metric relative min-w-0 rounded-xl border border-pastel-200 bg-white p-4 text-left sm:p-5">
             <button type="button" aria-labelledby="overview-assets" onClick={() => onNavigate('assets')}
               className="absolute inset-0 z-[1] rounded-xl hover:bg-pastel-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pastel-600" />
             <div className="flex items-center justify-between gap-2">
               <span id="overview-assets" className="text-sm font-semibold leading-snug text-slate-600">
                 Tài sản & Thiết bị
               </span>
-              <div className="size-8 shrink-0 rounded-lg bg-pastel-100 text-pastel-600 flex items-center justify-center ">
-                <Laptop size={20} />
-              </div>
+              <Laptop size={18} aria-hidden="true" className="shrink-0 text-pastel-700" />
             </div>
             <div className="mt-3">
-              <h3 className="break-words text-xl font-bold tabular-nums tracking-tight text-slate-900 sm:text-2xl">{stats.totalAssets || 0}</h3>
+              <p className="overview-figure">{stats.totalAssets || 0}</p>
               <p className="text-xs text-pastel-600 font-medium mt-1">
                 Đang dùng: <span className="font-semibold text-slate-700">{stats.inUseAssets || 0}</span> • Bảo trì: <span className="font-semibold text-amber-600">{stats.maintenanceAssets || 0}</span>
               </p>
@@ -207,20 +170,18 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
 
         {/* Card 2: Doanh thu */}
         {canReadFinance && (
-          <article className="relative min-w-0 rounded-xl border border-pastel-200 bg-white p-4 text-left sm:p-5">
+          <article className="overview-metric relative min-w-0 rounded-xl border border-pastel-200 bg-white p-4 text-left sm:p-5">
             <button type="button" aria-labelledby="overview-finance" onClick={() => onNavigate('finance')}
               className="absolute inset-0 z-[1] rounded-xl hover:bg-pastel-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pastel-600" />
             <div className="flex items-center justify-between gap-2">
               <span id="overview-finance" className="text-sm font-semibold leading-snug text-slate-600">
                 Doanh thu ({selectedYear})
               </span>
-              <div className="size-8 shrink-0 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center ">
-                <TrendingUp size={20} />
-              </div>
+              <TrendingUp size={18} aria-hidden="true" className="shrink-0 text-pastel-700" />
             </div>
-            <div className="mt-3">
-              <h3 className="break-words text-xl font-bold tabular-nums tracking-tight text-slate-900 sm:text-2xl">{formatVND(selectedRevenue)}</h3>
-              <div className="mt-1 flex min-h-5 flex-wrap items-center gap-1.5">
+            <div key={selectedYear} className="overview-state-change mt-3">
+              <p className="overview-figure">{formatVND(selectedRevenue)}</p>
+              {financeReady && <div className="mt-1 flex min-h-5 flex-wrap items-center gap-1.5">
                 {revenueGrowth?.type === 'up' && (
                   <>
                     <Badge variant="success">+{revenueGrowth.percent}%</Badge>
@@ -257,7 +218,7 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
                     {revenueGrowth?.label || `Chưa có dữ liệu năm ${selectedYear}`}
                   </span>
                 )}
-              </div>
+              </div>}
               <p className="mt-2 text-xs text-slate-600">
                 Lợi nhuận ròng: <span className={`font-semibold ${selectedNetProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{formatVND(selectedNetProfit)}</span>
               </p>
@@ -266,25 +227,22 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
         )}
 
         {/* Card 3: Công việc */}
-        <article className="relative min-w-0 rounded-xl border border-pastel-200 bg-white p-4 text-left sm:p-5">
+        <article data-overdue={stats.overdueTasksCount > 0} className="overview-metric relative min-w-0 rounded-xl border border-pastel-200 bg-white p-4 text-left sm:p-5">
           <button type="button" aria-labelledby="overview-tasks" onClick={() => onNavigate('tasks')}
             className="absolute inset-0 z-[1] rounded-xl hover:bg-pastel-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pastel-600" />
           <div className="flex items-center justify-between gap-2">
             <span id="overview-tasks" className="text-sm font-semibold leading-snug text-slate-600">
               Công việc & Nhắc hạn
             </span>
-            <div className={`size-8 shrink-0 rounded-lg flex items-center justify-center  ${stats.overdueTasksCount > 0 ? 'bg-rose-50 text-rose-600' : 'bg-pastel-100 text-pastel-600'
-              }`}>
-              <AlertCircle size={20} />
-            </div>
+            <AlertCircle size={18} aria-hidden="true" className={`shrink-0 ${stats.overdueTasksCount > 0 ? 'text-rose-700' : 'text-pastel-700'}`} />
           </div>
           <div className="mt-3">
-            <h3 className="break-words text-xl font-bold tabular-nums tracking-tight text-slate-900 sm:text-2xl">{stats.pendingTasksCount || 0}</h3>
+            <p className="overview-figure">{stats.pendingTasksCount || 0}</p>
             <div className="mt-1 flex flex-wrap items-center gap-2">
               {stats.overdueTasksCount > 0 ? (
-                <Badge variant="danger">{stats.overdueTasksCount} quá hạn</Badge>
+                <Badge key={stats.overdueTasksCount} variant="danger" className="overview-state-change">{stats.overdueTasksCount} quá hạn</Badge>
               ) : (
-                <Badge variant="success">Đúng tiến độ</Badge>
+                <Badge key="on-track" variant="success" className="overview-state-change">Đúng tiến độ</Badge>
               )}
               <span className="text-xs text-slate-500">{stats.upcomingTasksCount || 0} sắp tới hạn</span>
             </div>
@@ -294,19 +252,17 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
 
         {/* Card 4: Hợp đồng */}
         {canReadContracts && (
-          <article className="relative min-w-0 rounded-xl border border-pastel-200 bg-white p-4 text-left sm:p-5">
+          <article className="overview-metric relative min-w-0 rounded-xl border border-pastel-200 bg-white p-4 text-left sm:p-5">
             <button type="button" aria-labelledby="overview-contracts" onClick={() => onNavigate('contracts')}
               className="absolute inset-0 z-[1] rounded-xl hover:bg-pastel-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pastel-600" />
             <div className="flex items-center justify-between gap-2">
               <span id="overview-contracts" className="text-sm font-semibold leading-snug text-slate-600">
                 Hợp đồng & Vận hành
               </span>
-              <div className="size-8 shrink-0 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center ">
-                <CalendarCheck size={20} />
-              </div>
+              <CalendarCheck size={18} aria-hidden="true" className="shrink-0 text-pastel-700" />
             </div>
             <div className="mt-3">
-              <h3 className="break-words text-xl font-bold tabular-nums tracking-tight text-slate-900 sm:text-2xl">{stats.activeContractsCount || 0}</h3>
+              <p className="overview-figure">{stats.activeContractsCount || 0}</p>
               <p className="text-xs text-sky-600 font-medium mt-1">
                 Hợp đồng đang hiệu lực
               </p>
@@ -319,15 +275,21 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
       </div>
 
       {/* Main Content: Chart & Reminders Section */}
-      <div className={`grid min-w-0 grid-cols-1 items-start gap-4 sm:gap-5 ${canReadFinance ? 'overview-detail-with-chart' : ''}`}>
+      <div className={`grid min-w-0 grid-cols-1 items-start gap-4 sm:gap-5 xl:gap-6 ${canReadFinance ? 'overview-detail-with-chart' : ''}`}>
         {/* Left 2 Cols: Revenue Trend Chart */}
         {canReadFinance && (
-          <div className="min-w-0 rounded-xl border border-pastel-200 bg-white p-4 sm:p-5">
-            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 rounded-xl border border-pastel-200 bg-white p-4 sm:p-6">
+            {staleFinance && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <p role="status">Làm mới thất bại. Biểu đồ và số liệu tài chính đang dùng dữ liệu đã tải trước đó.</p>
+                <button type="button" onClick={onRetryFinance} className="min-h-11 rounded-lg border border-amber-300 bg-white px-3 font-semibold focus-visible:ring-2 focus-visible:ring-amber-700">Thử lại</button>
+              </div>
+            )}
+            <div className="mb-5 flex flex-wrap items-start justify-between gap-x-5 gap-y-3 sm:mb-6">
               <div className="min-w-0">
                 <h2 className="text-base font-bold tracking-tight text-slate-900">Doanh thu và chi phí</h2>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  {yearTxCount} giao dịch trong năm {selectedYear}
+                <p aria-live="polite" className="text-xs text-slate-600 mt-0.5">
+                  {financeReady ? `${yearTxCount} giao dịch trong năm ${selectedYear}` : `Năm ${selectedYear}`}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
@@ -345,8 +307,9 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
                 <select
                   aria-label="Chọn năm biểu đồ doanh thu và chi phí"
                   value={selectedYear}
+                  disabled={!financeReady}
                   onChange={(e) => setSelectedYear(Number(e.target.value))}
-                  className="min-h-9 rounded-lg border border-pastel-200 bg-white px-2.5 text-sm font-semibold text-slate-700 focus-visible:ring-2 focus-visible:ring-pastel-600"
+                  className="min-h-11 rounded-lg border border-pastel-300 bg-pastel-50 px-2.5 text-sm font-semibold text-slate-700 focus-visible:ring-2 focus-visible:ring-pastel-600"
                 >
                   {availableYears.map((yr) => (
                     <option key={yr} value={yr}>
@@ -357,67 +320,25 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
               </div>
             </div>
 
-            <div className="h-56 w-full min-w-0 sm:h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartData}>
-                  <defs>
-                    <linearGradient id="colorRev" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#4E9F8E" stopOpacity={0.4} />
-                      <stop offset="95%" stopColor="#4E9F8E" stopOpacity={0.0} />
-                    </linearGradient>
-                    <linearGradient id="colorExp" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#FB7185" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#FB7185" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                  <XAxis dataKey="month" stroke="#64748B" fontSize={11} minTickGap={12} tickLine={false} />
-                  <YAxis
-                    stroke="#64748B"
-                    width={48}
-                    fontSize={11}
-                    tickLine={false}
-                    tickFormatter={(val) => `${(val / 1000000).toFixed(0)}Tr`}
-                  />
-                  <Tooltip
-                    formatter={(value) => [formatVND(value), '']}
-                    labelStyle={{ fontWeight: 'bold', color: '#1E293B', fontSize: '12px' }}
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderRadius: '16px',
-                      border: '1px solid #CEE8DD',
-                      boxShadow: '0 8px 24px rgba(78, 159, 142, 0.12)',
-                      fontSize: '12px'
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="revenue"
-                    name="Doanh thu"
-                    stroke="#4E9F8E"
-                    strokeWidth={2.5}
-                    isAnimationActive={false}
-                    fillOpacity={1}
-                    fill="url(#colorRev)"
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="expense"
-                    name="Chi phí"
-                    stroke="#FB7185"
-                    strokeWidth={2}
-                    isAnimationActive={false}
-                    fillOpacity={1}
-                    fill="url(#colorExp)"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
+            <div className="h-56 w-full min-w-0 sm:h-72 2xl:h-80">
+              {!financeReady ? (
+                <div role="status" className="grid h-full place-content-center justify-items-center gap-3 rounded-lg bg-pastel-50 p-4 text-center text-sm text-slate-700">
+                  <p>{financeStatus === 'loading' ? 'Đang tải biểu đồ…' : financeStatus === 'denied' ? 'Bạn không có quyền xem chi tiết biểu đồ.' : 'Chưa tải được biểu đồ.'}</p>
+                  {financeStatus === 'error' && (
+                    <button type="button" onClick={onRetryFinance} className="min-h-11 rounded-lg border border-pastel-300 bg-white px-4 font-semibold text-pastel-700 focus-visible:ring-2 focus-visible:ring-pastel-600">Thử lại</button>
+                  )}
+                </div>
+              ) : (
+                <Suspense fallback={<p role="status" className="grid h-full place-content-center text-sm text-slate-600">Đang mở biểu đồ…</p>}>
+                  <DashboardChart key={selectedYear} data={chartData} formatVND={formatVND} />
+                </Suspense>
+              )}
             </div>
           </div>
         )}
 
         {/* Right 1 Col: Urgent Reminders */}
-        <div className="min-w-0 rounded-xl border border-pastel-200 bg-white p-4 sm:p-5">
+        <div className="min-w-0 rounded-xl border border-pastel-200 bg-white p-4 sm:p-6">
           <div>
             <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 flex-wrap gap-2">
               <div>
@@ -425,9 +346,6 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
                   <Clock size={16} className="text-pastel-600" />
                   <span>Nhắc hạn</span>
                 </h2>
-                <span className="mt-1 inline-block text-xs text-slate-600">
-                  Làm mới lúc 06:00 mỗi ngày
-                </span>
               </div>
               <button
                 onClick={() => onNavigate('tasks')}
@@ -441,15 +359,15 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
               {reminders.length === 0 ? (
                 <div className="text-center py-10">
                   <CheckCircle size={36} className="mx-auto text-emerald-400" />
-                  <p className="text-xs font-semibold text-slate-700 mt-2">Mọi công việc đều đúng tiến độ!</p>
-                  <p className="text-xs text-slate-600 mt-0.5">Không có việc hoặc hợp đồng quá hạn</p>
+                  <p className="mt-2 text-sm font-semibold text-slate-700">Không có mục nhắc hạn</p>
                 </div>
               ) : (
                 reminders.slice(0, 5).map((item) => (
                   <button type="button"
                     key={item.id}
                     onClick={() => onNavigate(item.id.startsWith('ctr_') ? 'contracts' : 'tasks')}
-                    className="block w-full rounded-md px-2 py-3 text-left hover:bg-pastel-50 focus-visible:ring-2 focus-visible:ring-pastel-600"
+                    data-level={item.level}
+                    className="overview-reminder block w-full rounded-md py-3 pl-3 pr-2 text-left hover:bg-pastel-50 focus-visible:ring-2 focus-visible:ring-pastel-600"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <p className="text-xs font-semibold text-slate-800 line-clamp-2 leading-relaxed">
@@ -457,7 +375,8 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
                       </p>
                       <Badge
                         variant={item.level === 'danger' ? 'danger' : item.level === 'warning' ? 'warning' : 'info'}
-                        className="shrink-0"
+                        key={item.level}
+                        className="overview-state-change shrink-0"
                       >
                         {item.level === 'danger' ? 'Quá hạn' : 'Sắp tới'}
                       </Badge>
@@ -474,7 +393,7 @@ export function Dashboard({ summaryData, monthlyData, financeList = [], onNaviga
           <div className="mt-5 pt-4 border-t border-slate-100">
             <button
               onClick={() => onNavigate('tasks')}
-              className="w-full py-2.5 px-4 bg-pastel-50 hover:bg-pastel-100 text-pastel-700 text-xs font-bold rounded-xl border border-pastel-200 flex items-center justify-center gap-2 transition-all shadow-xs"
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-pastel-200 bg-pastel-50 px-4 py-2.5 text-xs font-bold text-pastel-700 transition-colors hover:bg-pastel-100 focus-visible:ring-2 focus-visible:ring-pastel-600 motion-reduce:transition-none"
             >
               <span>Xem Bảng Phân Công Công Việc</span>
               <ArrowUpRight size={14} />
